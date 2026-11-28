@@ -28,23 +28,12 @@ pub enum PopUpModal {
     ExportUninstalled(PathBuf),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Default, Debug, Clone)]
 pub struct Settings {
     pub general: GeneralSettings,
     pub device: DeviceSettings,
     is_loading: bool,
     modal: Option<PopUpModal>,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            general: Config::load_configuration_file().general,
-            device: DeviceSettings::default(),
-            is_loading: false,
-            modal: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -68,6 +57,14 @@ pub enum Message {
 }
 
 impl Settings {
+    /// Settings saved in the configuration file.
+    pub(crate) fn load() -> Self {
+        Self {
+            general: Config::load_configuration_file().general,
+            ..Self::default()
+        }
+    }
+
     pub fn update(
         &mut self,
         phone: &Phone,
