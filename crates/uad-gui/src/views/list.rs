@@ -230,7 +230,10 @@ impl List {
             }
             if result.ran || package.state.opposite(disable_mode) != result.info.wanted_state {
                 package.selected = false;
+                package.retry_target = None;
                 self.selected_packages.retain(|&x| x != (i_user, index));
+            } else if package.selected {
+                package.retry_target = Some(result.info.wanted_state);
             }
             Self::filter_package_lists(self);
         }
@@ -981,6 +984,7 @@ impl List {
             if actions.is_empty() && p_info.i_user != i_user {
                 let row = &mut self.phone_packages[p_info.i_user][p_info.index];
                 row.selected = false;
+                row.retry_target = None;
                 self.selected_packages
                     .retain(|&x| x != (p_info.i_user, p_info.index));
             }
@@ -1208,7 +1212,7 @@ impl List {
         } else {
             std::slice::from_ref(&user)
         };
-        self.toggle_for_users(users, (user.index, i_package), toggle, expert_mode);
+        self.toggle_for_users(users, (user.index, i_package), toggle, expert_mode, None);
     }
 
     /// Deselect the packages that can only be selected in expert mode.
@@ -1218,8 +1222,24 @@ impl List {
             let package = &mut packages[i_user][i_package];
             if needs_expert_mode(package) {
                 package.selected = false;
+                package.retry_target = None;
             }
             package.selected
+        });
+    }
+
+    pub(crate) fn deselect_changed_retries(&mut self, disable_mode: bool) {
+        self.selected_packages.retain(|&(user, index)| {
+            let row = &mut self.phone_packages[user][index];
+            if row
+                .retry_target
+                .is_some_and(|target| row.state.opposite(disable_mode) != target)
+            {
+                row.selected = false;
+                row.retry_target = None;
+                self.all_selected = false;
+            }
+            row.selected
         });
     }
 
@@ -1267,7 +1287,8 @@ impl List {
     /// as if they had been selected with multi-user mode enabled.
     pub fn select_for_all_users(&mut self, users: &[User], expert_mode: bool) {
         for selection in self.selected_packages.clone() {
-            self.toggle_for_users(users, selection, true, expert_mode);
+            let retry_target = self.phone_packages[selection.0][selection.1].retry_target;
+            self.toggle_for_users(users, selection, true, expert_mode, retry_target);
         }
     }
 
@@ -1278,14 +1299,20 @@ impl List {
         selection: (usize, usize),
         toggle: bool,
         expert_mode: bool,
+        retry_target: Option<PackageState>,
     ) {
         for u in users.iter().filter(|u| !u.protected) {
             let Some(i_package) = same_package(&self.phone_packages, selection, u.index) else {
                 continue;
             };
             let row = &mut self.phone_packages[u.index][i_package];
-            let toggle = toggle && (expert_mode || !needs_expert_mode(row));
+            // A retry already records whether the user requested Disable or Uninstall.
+            let same_action = retry_target.is_none_or(|target| {
+                row.state.opposite(target == PackageState::Disabled) == target
+            });
+            let toggle = toggle && same_action && (expert_mode || !needs_expert_mode(row));
             row.selected = toggle;
+            row.retry_target = retry_target.filter(|_| toggle);
             if !toggle {
                 self.selected_packages
                     .retain(|&x| x != (u.index, i_package));
@@ -1941,7 +1968,7 @@ mod tests {
         assert_eq!(view.selected_packages, [(0, 1), (0, 2), (1, 0), (1, 1)]);
 
         // Deselecting the second package deselects it for the work profile too.
-        view.toggle_for_users(&phone.user_list, (0, 1), false, false);
+        view.toggle_for_users(&phone.user_list, (0, 1), false, false, None);
         assert_eq!(view.selected_packages, [(0, 2), (1, 1)]);
         assert!(!view.phone_packages[1][0].selected);
 
@@ -2158,6 +2185,52 @@ mod tests {
         assert!(view.error_modal.is_some());
         let _ = view.on_modal_hide();
         assert!(view.error_modal.is_none());
+    }
+
+    #[test]
+    fn a_refused_mirrored_uninstall_only_stays_selected_for_an_uninstall_retry() {
+        let phone = two_users();
+        for state in [PackageState::Enabled, PackageState::Disabled] {
+            let mut view = view_with_selection();
+            view.phone_packages[1][1].state = state;
+            view.select_for_all_users(&phone.user_list, false);
+            let plan =
+                plan_pkg_action(&view.phone_packages, &phone, &settings(true), false, (0, 1))
+                    .unwrap();
+            let mut result = finished(&view, (0, 1));
+            result.info = plan[1].0.clone();
+            result.ran = false;
+            result.new_state = None;
+            let _ = view.on_verify_and_fallback_finished(result, &phone, false);
+            assert_eq!(
+                view.phone_packages[1][1].selected,
+                state == PackageState::Enabled
+            );
+            assert_eq!(
+                view.selected_packages.contains(&(1, 1)),
+                state == PackageState::Enabled
+            );
+        }
+    }
+
+    #[test]
+    fn mirroring_a_retry_cannot_reverse_a_successful_uninstall() {
+        let mut view = view_with_selection();
+        let phone = two_users();
+        view.select_for_all_users(&phone.user_list, false);
+        let completed = finished(&view, (0, 1));
+        let mut refused = finished(&view, (1, 1));
+        refused.ran = false;
+        refused.new_state = None;
+        let _ = view.on_verify_and_fallback_finished(completed, &phone, false);
+        let _ = view.on_verify_and_fallback_finished(refused, &phone, false);
+        view.select_for_all_users(&phone.user_list, false);
+        assert!(!view.phone_packages[0][1].selected);
+        assert_eq!(
+            view.phone_packages[1][1].retry_target,
+            Some(PackageState::Uninstalled)
+        );
+        assert!(view.phone_packages[1][1].selected);
     }
 
     #[test]
