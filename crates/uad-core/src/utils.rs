@@ -195,15 +195,15 @@ pub fn format_diff_time_from_now(date: DateTime<Utc>) -> String {
     }
 }
 
-/// Export selected package names.
-/// File will be saved in same directory where UAD-ng is located.
-pub fn export_selection(package_names: &[String]) -> Result<bool, String> {
-    let selected = package_names.join("\n");
-
-    match fs::write(EXPORT_FILE_NAME, selected) {
-        Ok(()) => Ok(true),
-        Err(err) => Err(err.to_string()),
-    }
+/// Export selected package names into `dir`.
+/// Returns the path of the exported file.
+pub fn export_selection(dir: &Path, package_names: &[String]) -> Result<PathBuf, String> {
+    fs::create_dir_all(dir).map_err(|err| err.to_string())?;
+    let export_file = std::path::absolute(dir)
+        .map_err(|err| err.to_string())?
+        .join(EXPORT_FILE_NAME);
+    fs::write(&export_file, package_names.join("\n")).map_err(|err| err.to_string())?;
+    Ok(export_file)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -234,39 +234,59 @@ impl fmt::Display for DisplayablePath {
 
 /// Export uninstalled packages in a csv file.
 /// Exported information will contain package name and description.
-pub fn export_packages(user: User, phone_packages: &[Vec<CorePackage>]) -> Result<bool, String> {
-    let backup_file = generate_backup_name(chrono::Local::now());
+pub fn export_packages(
+    dir: &Path,
+    user: User,
+    phone_packages: &[Vec<CorePackage>],
+) -> Result<PathBuf, String> {
+    let user_packages = user.packages(phone_packages)?;
+    fs::create_dir_all(dir).map_err(|err| err.to_string())?;
+    let backup_file = std::path::absolute(dir)
+        .map_err(|err| err.to_string())?
+        .join(generate_backup_name(chrono::Local::now()));
 
-    let file = fs::File::create(backup_file).map_err(|err| err.to_string())?;
+    let file = fs::File::create(&backup_file).map_err(|err| err.to_string())?;
     let mut wtr = Writer::from_writer(file);
 
     wtr.write_record(["Package Name", "Description"])
         .map_err(|err| err.to_string())?;
 
-    let uninstalled_packages: Vec<&CorePackage> = phone_packages[user.index]
+    for package in user_packages
         .iter()
         .filter(|p| p.state == PackageState::Uninstalled)
-        .collect();
-
-    for package in uninstalled_packages {
-        wtr.write_record([&package.name, &package.description.replace('\n', " ")])
+    {
+        wtr.write_record([csv_text(&package.name), csv_text(&package.description)])
             .map_err(|err| err.to_string())?;
     }
 
     wtr.flush().map_err(|err| err.to_string())?;
 
-    Ok(true)
+    Ok(backup_file)
 }
 
-/// Truncate description to fit within max length, taking only the first line
+// CSV quoting alone does not prevent spreadsheets from evaluating formulas.
+fn csv_text(value: &str) -> String {
+    let text = value.replace(['\r', '\n'], " ");
+    if value.starts_with(['\t', '\r', '\n']) || text.trim_start().starts_with(['=', '+', '-', '@'])
+    {
+        format!("'{text}")
+    } else {
+        text
+    }
+}
+
+/// Truncate the first line to at most `max_len` Unicode characters.
 #[must_use]
 pub fn truncate_description(desc: &str, max_len: usize) -> String {
     let first_line = desc.split('\n').next().unwrap_or("").trim_end();
 
-    if first_line.len() <= max_len {
+    if first_line.chars().count() <= max_len {
         first_line.to_string()
+    } else if max_len < 3 {
+        ".".repeat(max_len)
     } else {
-        format!("{}...", &first_line[..max_len.saturating_sub(3)])
+        let prefix: String = first_line.chars().take(max_len - 3).collect();
+        format!("{prefix}...")
     }
 }
 
@@ -292,6 +312,88 @@ pub fn matches_search(pkg_name: &str, search_term: &str, pkg_description: Option
 mod tests {
     use super::*;
     use chrono::TimeZone;
+
+    #[test]
+    fn selection_export_uses_the_requested_directory() {
+        let dir = tempfile::tempdir().expect("temporary export directory");
+        let export_dir = dir.path().join("backups");
+        let names = ["com.example.one".to_string(), "com.example.two".to_string()];
+        let path = export_selection(&export_dir, &names).expect("export selection");
+        assert_eq!(
+            path,
+            std::path::absolute(&export_dir)
+                .expect("absolute export directory")
+                .join(EXPORT_FILE_NAME)
+        );
+        assert_eq!(
+            fs::read_to_string(path).expect("read exported selection"),
+            "com.example.one\ncom.example.two"
+        );
+    }
+
+    #[test]
+    fn csv_export_uses_the_requested_directory_and_quotes_text() {
+        let dir = tempfile::tempdir().expect("temporary export directory");
+        let user = User {
+            id: 0,
+            index: 0,
+            protected: false,
+        };
+        let package = CorePackage {
+            name: "com.example.app".into(),
+            description: " =HYPERLINK(\"x\",\"y\")\r\nnext line".into(),
+            removal: Removal::Recommended,
+            state: PackageState::Uninstalled,
+            list: UadList::Misc,
+        };
+        let enabled = CorePackage {
+            state: PackageState::Enabled,
+            ..package.clone()
+        };
+        let path = export_packages(dir.path(), user, &[vec![package, enabled.clone()]])
+            .expect("export packages");
+        assert_eq!(
+            path.parent().expect("export directory"),
+            std::path::absolute(dir.path()).expect("absolute export directory")
+        );
+        // A failed read must leave the previous export intact.
+        assert!(export_packages(dir.path(), user, &[vec![]]).is_err());
+        let records = csv::Reader::from_path(&path)
+            .expect("open exported CSV")
+            .records()
+            .collect::<Result<Vec<_>, _>>()
+            .expect("valid CSV records");
+        assert_eq!(records.len(), 1);
+        assert_eq!(&records[0][0], "com.example.app");
+        assert_eq!(&records[0][1], "' =HYPERLINK(\"x\",\"y\")  next line");
+        // A valid inventory can have no uninstalled packages.
+        export_packages(dir.path(), user, &[vec![enabled]]).expect("export header only");
+        assert_eq!(
+            fs::read_to_string(path).expect("read CSV"),
+            "Package Name,Description\n"
+        );
+        for value in [
+            "=1+1", "+1", "-2", "@SUM(A1)", " \t=1+1", "\tvalue", "\rvalue",
+        ] {
+            assert!(csv_text(value).starts_with('\''));
+        }
+        assert_eq!(
+            csv_text("normal, \"quoted\" text"),
+            "normal, \"quoted\" text"
+        );
+    }
+
+    #[test]
+    fn csv_export_rejects_unknown_users_before_creating_a_file() {
+        let dir = tempfile::tempdir().expect("temporary export directory");
+        assert!(export_packages(dir.path(), User::default(), &[]).is_err());
+        assert_eq!(
+            fs::read_dir(dir.path())
+                .expect("read export directory")
+                .count(),
+            0
+        );
+    }
 
     #[test]
     fn backup_name() {
