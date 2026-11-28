@@ -5,7 +5,7 @@ use crate::widgets::navigation_menu::ICONS;
 use log::{error, info, warn};
 use std::{collections::HashMap, path::PathBuf};
 use uad_core::config::DeviceSettings;
-use uad_core::sync::{AdbError, Phone, User, apply_pkg_state_commands, query_package_state};
+use uad_core::sync::{Phone, User, apply_pkg_state_commands};
 use uad_core::uad_lists::{
     Opposite, PackageHashMap, PackageState, Removal, UadList, UadListState, load_debloat_lists,
 };
@@ -26,7 +26,16 @@ use iced::{Alignment, Element, Length, Renderer, Task, alignment};
 pub struct PackageInfo {
     pub i_user: usize,
     pub index: usize,
-    pub removal: String,
+    pub allow_removal: bool,
+    /// Device, user and package the action was planned for.
+    /// The displayed lists can change before the action completes.
+    /// The device does not list the other users targeted by the same action.
+    pub device: Phone,
+    pub user: User,
+    pub name: String,
+    /// State of the package before the action
+    pub state: PackageState,
+    /// State the action is meant to put the package in
     pub wanted_state: PackageState,
     pub before_cross_user_states: Vec<(u16, PackageState)>,
 }
@@ -47,10 +56,11 @@ pub enum LoadingState {
 #[allow(clippy::struct_excessive_bools, reason = "Not a state-machine")]
 pub struct List {
     pub loading_state: LoadingState,
+    pub(crate) inventory_errors: HashMap<usize, String>,
+    pending_actions: HashMap<String, usize>,
     pub uad_lists: PackageHashMap,
     /// packages of all users of the phone
     pub phone_packages: Vec<Vec<PackageRow>>,
-    inventory_errors: HashMap<usize, String>,
     /// `phone_packages` indexes of the selected user (= what you see on screen)
     filtered_packages: Vec<usize>,
     /// Vec of `(user_index, pkg_index)`
@@ -61,7 +71,6 @@ pub struct List {
     pub selected_user: Option<User>,
     all_selected: bool,
     pub input_value: String,
-    description: String,
     description_content: text_editor::Content,
     selection_modal: bool,
     error_modal: Option<String>,
@@ -77,8 +86,9 @@ pub struct List {
 pub enum Message {
     LoadUadList(bool),
     LoadPhonePackages((PackageHashMap, UadListState)),
-    RestoringDevice(Result<PackageInfo, AdbError>),
+    /// Packages of the device with the given serial
     ApplyFilters(String, Vec<Result<Vec<PackageRow>, String>>),
+    RestoringDevice(Result<PackageInfo, uad_core::sync::AdbError>),
     DismissFallbackNotifications,
     VerifyAndFallbackFinished(VerifyAndFallbackResult),
     SearchInputChanged(String),
@@ -89,7 +99,6 @@ pub enum Message {
     PackageStateSelected(PackageState),
     ApplyActionOnSelection,
     List(usize, RowMessage),
-    VerifyAndFallback(Result<PackageInfo, AdbError>),
     Nothing,
     ModalHide,
     ModalUserSelected(User),
@@ -107,15 +116,16 @@ pub enum Message {
 
 pub struct SummaryEntry {
     category: Removal,
-    discard: u8,
-    restore: u8,
+    discard: usize,
+    restore: usize,
 }
 
 #[derive(Debug, Clone)]
 pub struct VerifyAndFallbackResult {
-    pub i_user: usize,
-    pub index: usize,
-    pub new_state: PackageState,
+    pub info: PackageInfo,
+    pub new_state: Option<PackageState>,
+    /// The command changing the package state ran, confirmed or not.
+    pub ran: bool,
     pub notification: Option<String>,
     pub error_modal: Option<String>,
 }
@@ -139,9 +149,18 @@ impl List {
         message: Message,
     ) -> Task<Message> {
         match message {
+            Message::ModalValidate | Message::List(_, RowMessage::ActionPressed)
+                if !self.actions_enabled(selected_device) =>
+            {
+                Task::none()
+            }
+            Message::RestoringDevice(result) => {
+                let name = result.map_or_else(|error| error.to_string(), |info| info.name);
+                self.loading_state = LoadingState::RestoringDevice(name);
+                Task::none()
+            }
             Message::ModalHide => self.on_modal_hide(),
             Message::ModalValidate => self.on_modal_validate(settings, selected_device),
-            Message::RestoringDevice(output) => self.on_restoring_device(output),
             Message::LoadUadList(remote) => self.on_load_uad_list(remote, selected_device),
             Message::LoadPhonePackages(payload) => {
                 self.on_load_phone_packages(payload, selected_device, list_update_state)
@@ -160,14 +179,18 @@ impl List {
             Message::List(i, row_msg) => self.on_list_row(i, &row_msg, settings, selected_device),
             Message::ApplyActionOnSelection => self.on_apply_action_on_selection(),
             Message::UserSelected(user) => self.on_user_selected(user),
-            Message::VerifyAndFallback(res) => self.on_verify_and_fallback(res, selected_device),
-            Message::VerifyAndFallbackFinished(result) => {
-                self.on_verify_and_fallback_finished(result)
-            }
+            Message::VerifyAndFallbackFinished(result) => self.on_verify_and_fallback_finished(
+                result,
+                selected_device,
+                settings.device.disable_mode,
+            ),
             Message::ModalUserSelected(user) => {
                 self.on_modal_user_selected(user, settings, selected_device, list_update_state)
             }
-            Message::ClearSelectedPackages => self.on_clear_selected_packages(),
+            Message::ClearSelectedPackages => {
+                self.selected_packages.clear();
+                Task::none()
+            }
             Message::ADBSatisfied(result) => self.on_adb_satisfied(result),
             Message::UpdateFailed => self.on_update_failed(),
             Message::GoToUrl(url) => Self::on_go_to_url(url),
@@ -184,20 +207,68 @@ impl List {
     fn on_verify_and_fallback_finished(
         &mut self,
         result: VerifyAndFallbackResult,
+        selected_device: &Phone,
+        disable_mode: bool,
     ) -> Task<Message> {
-        let package = &mut self.phone_packages[result.i_user][result.index];
+        let serial = &result.info.device.adb_id;
+        if let Some(count) = self.pending_actions.get_mut(serial) {
+            *count -= 1;
+            if *count == 0 {
+                self.pending_actions.remove(serial);
+            }
+        }
         if let Some(notification) = result.notification {
             self.fallback_notifications.push(notification);
         }
         if let Some(err) = result.error_modal {
-            self.error_modal = Some(err);
+            self.append_error(err);
         }
-        package.state = result.new_state;
-        package.selected = false;
-        self.selected_packages
-            .retain(|&x| x != (result.i_user, result.index));
-        Self::filter_package_lists(self);
+        if let Some((i_user, index)) = self.current_row(&result.info, selected_device) {
+            let package = &mut self.phone_packages[i_user][index];
+            if let Some(state) = result.new_state {
+                package.state = state;
+            }
+            if result.ran || package.state.opposite(disable_mode) != result.info.wanted_state {
+                package.selected = false;
+                self.selected_packages.retain(|&x| x != (i_user, index));
+            }
+            Self::filter_package_lists(self);
+        }
         Task::none()
+    }
+
+    fn append_error(&mut self, error: String) {
+        if let Some(previous) = &mut self.error_modal {
+            previous.push_str("\n\n");
+            previous.push_str(&error);
+        } else {
+            self.error_modal = Some(error);
+        }
+    }
+
+    /// Current row of the package an action was started for.
+    ///
+    /// `None` if the lists were replaced by those of another device,
+    /// or no longer have the package, since the action started.
+    fn current_row(&self, info: &PackageInfo, selected_device: &Phone) -> Option<(usize, usize)> {
+        if selected_device.adb_id != info.device.adb_id {
+            return None;
+        }
+        let user = selected_device
+            .user_list
+            .iter()
+            .find(|u| u.id == info.user.id)?;
+        let packages = self.phone_packages.get(user.index)?;
+        Some((user.index, find_package(packages, &info.name, info.index)?))
+    }
+
+    /// Number of packages selected for the user being displayed.
+    fn selection_count(&self) -> usize {
+        let i_user = self.selected_user.unwrap_or_default().index;
+        self.selected_packages
+            .iter()
+            .filter(|s| s.0 == i_user)
+            .count()
     }
 
     /// Builds the main view for the app list interface
@@ -236,12 +307,18 @@ impl List {
                 None,
                 style::Text::Default,
             ),
+            LoadingState::Ready => match &selected_device.user_list_error {
+                Some(error) => waiting_view(error, None, style::Text::Danger),
+                None if selected_device.adb_id.is_empty() => {
+                    waiting_view("No device selected.", None, style::Text::Default)
+                }
+                None => self.ready_view(settings, selected_device),
+            },
             LoadingState::RestoringDevice(device) => waiting_view(
                 &format!("Restoring device: {device}"),
                 None,
                 style::Text::Default,
             ),
-            LoadingState::Ready => self.ready_view(settings, selected_device),
             LoadingState::FailedToUpdate => waiting_view(
                 "Failed to download update",
                 Some(button("Go back").on_press(Message::LoadUadList(false))),
@@ -257,7 +334,11 @@ impl List {
             .padding([5, 10]);
 
         let select_all_checkbox = checkbox(self.all_selected)
-            .on_toggle(Message::ToggleAllSelected)
+            .on_toggle_maybe(
+                self.selected_user
+                    .is_some_and(|u| !u.protected)
+                    .then_some(Message::ToggleAllSelected),
+            )
             .size(20)
             .style(style::CheckBox::SettingsEnabled)
             .spacing(0); // no label, so remove space entirely
@@ -330,13 +411,15 @@ impl List {
         settings: &Settings,
         selected_device: &Phone,
     ) -> Element<'_, Message, Theme, Renderer> {
+        let actions_enabled = self.actions_enabled(selected_device);
+        let selectable = self.selected_user.is_some_and(|u| !u.protected);
         let packages = self
             .filtered_packages
             .iter()
             .fold(column![].spacing(6), |col, &i| {
                 col.push(
                     self.phone_packages[self.selected_user.unwrap_or_default().index][i]
-                        .view(settings, selected_device)
+                        .view(settings, actions_enabled, selectable)
                         .map(move |msg| Message::List(i, msg)),
                 )
             });
@@ -356,11 +439,8 @@ impl List {
             .style(style::Container::Frame);
 
         let review_selection = {
-            let tmp_widget = text(format!(
-                "Review selection ({})",
-                self.selected_packages.len()
-            ));
-            if self.selected_packages.is_empty() {
+            let tmp_widget = text(format!("Review selection ({})", self.selection_count()));
+            if self.selection_count() == 0 {
                 button(tmp_widget).padding([5, 10])
             } else {
                 button_primary(tmp_widget).on_press(Message::ApplyActionOnSelection)
@@ -369,10 +449,10 @@ impl List {
 
         let mut export_selection = button(text(format!(
             "Export current selection ({})",
-            self.selected_packages.len()
+            self.selection_count()
         )))
         .padding([5, 10]);
-        if !self.selected_packages.is_empty() {
+        if self.selection_count() != 0 {
             export_selection = export_selection
                 .on_press(Message::ExportSelection)
                 .style(style::Button::Primary);
@@ -404,7 +484,7 @@ impl List {
 
                 container(
                     column![
-                        text("Fallback Actions Performed:").style(style::Text::Default),
+                        text("Package action details").style(style::Text::Default),
                         column(notification_texts).spacing(4),
                         row![
                             Space::new().width(Length::Fill).height(Length::Shrink),
@@ -421,11 +501,16 @@ impl List {
                 .into()
             };
 
-        let content = if self
-            .phone_packages
-            .get(self.selected_user.unwrap_or_default().index)
-            .is_some_and(|rows| !rows.is_empty())
-        {
+        let content = if selected_device.user_list.is_empty()
+            || match self.selected_user {
+                Some(u) => !self.phone_packages[u.index].is_empty(),
+                // If no user has been selected,
+                // then it could be considered as "equivalent"
+                // to the case where the `user_list` is empty?
+                // However, this is inconsistent,
+                // because other parts of the code simply use a `default` `User`.
+                None => true,
+            } {
             column![
                 control_panel,
                 notifications_area,
@@ -437,7 +522,7 @@ impl List {
             column![
                 control_panel,
                 notifications_area,
-                container(self.unavailable_packages(selected_device))
+                container(self.unavailable_packages())
                     .height(Length::Fill)
                     .center_y(Length::Fill),
             ]
@@ -513,7 +598,9 @@ impl List {
 
         // 5 element slice is cheap
         let mut summaries = Removal::CATEGORIES.map(SummaryEntry::from);
-        for p in packages.iter().filter(|p| p.selected) {
+        let eligible =
+            |p: &PackageRow| p.selected && (settings.general.expert_mode || !needs_expert_mode(p));
+        for p in packages.iter().filter(|p| eligible(p)) {
             let summary = &mut summaries[p.removal as usize];
             match p.state {
                 PackageState::Uninstalled | PackageState::Disabled => summary.restore += 1,
@@ -577,7 +664,10 @@ impl List {
         let modal_btn_row = row![
             button(text("Cancel")).on_press(Message::ModalHide),
             Space::new().width(Length::Fill),
-            button(text("Apply")).on_press(Message::ModalValidate),
+            button(text("Apply")).on_press_maybe(
+                (self.actions_enabled(device) && packages.iter().any(eligible))
+                    .then_some(Message::ModalValidate)
+            ),
         ]
         .padding(iced::Padding {
             top: 0.0,
@@ -596,15 +686,15 @@ impl List {
             container(
                 scrollable(
                     container(
-                        if self
-                            .selected_packages
-                            .iter()
-                            .any(|s| s.0 == self.selected_user.expect(PACK_NO_USER_MSG).index)
-                        {
+                        if self.selected_packages.iter().any(|s| {
+                            s.0 == self.selected_user.expect(PACK_NO_USER_MSG).index
+                                && eligible(&packages[s.1])
+                        }) {
                             self.selected_packages
                                 .iter()
                                 .filter(|s| {
                                     s.0 == self.selected_user.expect(PACK_NO_USER_MSG).index
+                                        && eligible(&packages[s.1])
                                 })
                                 .fold(
                                     column![].spacing(6).width(Length::Shrink),
@@ -720,26 +810,22 @@ impl List {
         .into()
     }
 
-    fn unavailable_packages(&self, phone: &Phone) -> Element<'_, Message, Theme, Renderer> {
+    fn unavailable_packages(&self) -> Element<'_, Message, Theme, Renderer> {
         let user = self.selected_user.unwrap_or_default();
         let retry = Some("Check the device connection and press Refresh to try again.");
-        let (title, detail) = if let Some(error) = &phone.user_list_error {
-            (error.clone(), None)
-        } else {
-            match self.inventory_errors.get(&user.index) {
-                Some(error) if uad_core::sync::profile_access_denied(error) => (
-                    format!("ADB is not authorized to access {user}."),
-                    Some("This may be a work profile or a Secure Folder."),
-                ),
-                Some(error) => (
-                    format!("Could not read packages for {user}: {error}"),
-                    retry,
-                ),
-                None => match user.packages(&self.phone_packages) {
-                    Err(error) => (error, retry),
-                    Ok(_) => (format!("No system packages found for {user}."), None),
-                },
-            }
+        let (title, detail) = match self.inventory_errors.get(&user.index) {
+            Some(error) if uad_core::sync::profile_access_denied(error) => (
+                format!("ADB is not authorized to access {user}."),
+                Some("This may be a work profile or a Secure Folder."),
+            ),
+            Some(error) => (
+                format!("Could not read packages for {user}: {error}"),
+                retry,
+            ),
+            None => match user.packages(&self.phone_packages) {
+                Err(error) => (error, retry),
+                Ok(_) => (format!("No system packages found for {user}."), None),
+            },
         };
         container(
             column![text(title).size(20)]
@@ -765,11 +851,9 @@ impl List {
             .selected_removal
             .expect("removal recommendation must be selected");
 
-        self.filtered_packages = self
-            .phone_packages
-            .get(self.selected_user.unwrap_or_default().index)
-            .into_iter()
-            .flatten()
+        self.filtered_packages = self.phone_packages
+            [self.selected_user.expect("User must be selected").index]
+            .iter()
             // we must filter the indices associated with pack-rows,
             // that's why `enumerate` is before `filter`.
             .enumerate()
@@ -788,13 +872,6 @@ impl List {
         uad_list: &PackageHashMap,
         phone: &Phone,
     ) -> Vec<Result<Vec<PackageRow>, String>> {
-        if phone.user_list.is_empty() {
-            // Settings still expects one row list when discovery fails.
-            return vec![Err(phone
-                .user_list_error
-                .clone()
-                .unwrap_or_else(|| "No device profiles found.".into()))];
-        }
         phone
             .user_list
             .iter()
@@ -825,34 +902,14 @@ impl List {
 
     // === Split handlers to keep update short ===
     fn on_modal_hide(&mut self) -> Task<Message> {
-        self.selection_modal = false;
-        self.error_modal = None;
-        self.export_modal = None;
+        if self.selection_modal {
+            self.selection_modal = false;
+        } else if self.export_modal.is_some() {
+            self.export_modal = None;
+        } else {
+            self.error_modal = None;
+        }
         Task::none()
-    }
-
-    fn validate_action_inventories(
-        &self,
-        device: &Phone,
-        multi_user_mode: bool,
-        selected_users: &(impl Iterator<Item = usize> + Clone),
-    ) -> Result<(), String> {
-        if let Some(error) = &device.user_list_error {
-            return Err(error.clone());
-        }
-        for user in device.user_list.iter().filter(|user| {
-            !user.protected
-                && (multi_user_mode || selected_users.clone().any(|index| index == user.index))
-        }) {
-            let inventory = match self.inventory_errors.get(&user.index) {
-                Some(error) => Err(format!("Could not read {user}: {error}")),
-                None => user.packages(&self.phone_packages),
-            };
-            if let Err(error) = inventory {
-                return Err(format!("{error}. Refresh the device and try again."));
-            }
-        }
-        Ok(())
     }
 
     fn on_modal_validate(
@@ -860,68 +917,87 @@ impl List {
         settings: &Settings,
         selected_device: &mut Phone,
     ) -> Task<Message> {
-        let i_user = self.selected_user.unwrap_or_default().index;
-        if let Err(error) = self.validate_action_inventories(
+        let commands = self.apply_actions(
             selected_device,
-            settings.device.multi_user_mode,
-            &std::iter::once(i_user),
-        ) {
-            self.error_modal = Some(error);
-            self.selection_modal = false;
-            return Task::none();
-        }
-        self.fallback_notifications.clear();
-        let commands = self.apply_selection(selected_device, &settings.device);
+            &settings.device,
+            settings.general.expert_mode,
+            None,
+        );
         self.selection_modal = false;
         Task::batch(commands)
     }
 
-    /// Build the commands of the selection under review.
-    fn apply_selection(&mut self, device: &Phone, settings: &DeviceSettings) -> Vec<Task<Message>> {
-        // Only the packages shown in the review are applied: those of the user under review.
+    /// Apply a row action or the selection under review.
+    fn apply_actions(
+        &mut self,
+        device: &Phone,
+        settings: &DeviceSettings,
+        expert_mode: bool,
+        single_package: Option<usize>,
+    ) -> Vec<Task<Message>> {
         let i_user = self.selected_user.unwrap_or_default().index;
-        let actions: Vec<(usize, usize)> = self
-            .selected_packages
+        for user in device
+            .user_list
             .iter()
-            .copied()
-            .filter(|s| s.0 == i_user)
-            .collect();
-
-        let mut commands = vec![];
-        for selection in &actions {
-            commands.append(&mut build_action_pkg_commands(
+            .filter(|u| !u.protected && (settings.multi_user_mode || u.index == i_user))
+        {
+            let inventory = match self.inventory_errors.get(&user.index) {
+                Some(error) => Err(format!("Could not read {user}: {error}")),
+                None => user.packages(&self.phone_packages),
+            };
+            if let Err(error) = inventory {
+                self.append_error(format!("{error}. Refresh the device and try again."));
+                return Vec::new();
+            }
+        }
+        // Only the packages shown in the review are applied.
+        let selections = match single_package {
+            Some(index) => vec![(i_user, index)],
+            None => self
+                .selected_packages
+                .iter()
+                .copied()
+                .filter(|s| s.0 == i_user)
+                .collect(),
+        };
+        let mut planned = Vec::new();
+        for selection in selections {
+            match plan_pkg_action(
                 &self.phone_packages,
                 device,
                 settings,
-                *selection,
-            ));
-        }
-
-        if settings.multi_user_mode {
-            // The action is extended to the other users. They only report back
-            // when they needed a command: deselect them now.
-            for u in device.user_list.iter().filter(|u| u.index != i_user) {
-                for &selection in &actions {
-                    if let Some(i_package) = same_package(&self.phone_packages, selection, u.index)
-                    {
-                        self.phone_packages[u.index][i_package].selected = false;
-                        self.selected_packages
-                            .retain(|&x| x != (u.index, i_package));
-                    }
+                expert_mode,
+                selection,
+            ) {
+                Ok(plan) => planned.extend(plan),
+                Err(error) => {
+                    self.append_error(error);
+                    return Vec::new();
                 }
             }
         }
-        commands
+        for (p_info, actions) in &planned {
+            // Nothing reports back for another user already in the wanted state.
+            if actions.is_empty() && p_info.i_user != i_user {
+                let row = &mut self.phone_packages[p_info.i_user][p_info.index];
+                row.selected = false;
+                self.selected_packages
+                    .retain(|&x| x != (p_info.i_user, p_info.index));
+            }
+        }
+        let tasks = pkg_action_tasks(planned);
+        if !tasks.is_empty() {
+            *self
+                .pending_actions
+                .entry(device.adb_id.clone())
+                .or_default() += tasks.len();
+        }
+        tasks
     }
 
-    fn on_restoring_device(&mut self, output: Result<PackageInfo, AdbError>) -> Task<Message> {
-        if let Ok(p) = output {
-            self.loading_state =
-                LoadingState::RestoringDevice(self.phone_packages[p.i_user][p.index].name.clone());
-        } else {
-            self.loading_state = LoadingState::RestoringDevice("Error [TODO]".to_string());
-        }
-        Task::none()
+    fn actions_enabled(&self, phone: &Phone) -> bool {
+        self.selected_user.is_some_and(|user| !user.protected)
+            && !self.pending_actions.contains_key(&phone.adb_id)
     }
 
     fn on_load_uad_list(&mut self, remote: bool, selected_device: &Phone) -> Task<Message> {
@@ -992,14 +1068,15 @@ impl List {
         self.selected_removal = Some(Removal::Recommended);
         self.selected_package_state = Some(PackageState::Enabled);
         self.selected_list = Some(UadList::All);
+        // Keep the previous selection, then prefer the owner among the discovered users.
+        let preferred = self.selected_user.map_or(0, |user| user.id);
         self.selected_user = selected_device
             .user_list
             .iter()
-            .find(|user| user.id == 0)
-            .or_else(|| selected_device.user_list.first())
+            .filter(|u| u.index < self.phone_packages.len())
+            .min_by_key(|u| (u.id != preferred, u.id != 0))
             .copied();
-        self.description.clear();
-        self.fallback_notifications.clear();
+
         Self::filter_package_lists(self);
         self.loading_state = LoadingState::Ready;
         Task::none()
@@ -1012,6 +1089,9 @@ impl List {
         selected_device: &mut Phone,
         list_update_state: &mut UadListState,
     ) -> Task<Message> {
+        if self.selected_user.is_none_or(|user| user.protected) {
+            return Task::none();
+        }
         let i_user = self.selected_user.unwrap_or_default().index;
         for i in self.filtered_packages.clone() {
             if self.phone_packages[i_user][i].selected != selected {
@@ -1060,70 +1140,87 @@ impl List {
         selected_device: &mut Phone,
     ) -> Task<Message> {
         let i_user = self.selected_user.unwrap_or_default().index;
+        let Some(row) = self
+            .phone_packages
+            .get_mut(i_user)
+            .and_then(|rows| rows.get_mut(i_package))
+        else {
+            return Task::none();
+        };
         #[expect(unused_must_use, reason = "side-effect")]
         {
-            self.phone_packages[i_user][i_package]
-                .update(row_message)
+            row.update(row_message)
                 .map(move |row_message| Message::List(i_package, row_message));
         }
 
-        let package = &mut self.phone_packages[i_user][i_package];
-
         match *row_message {
             RowMessage::ToggleSelection(toggle) => {
-                if package.removal == Removal::Unsafe && !settings.general.expert_mode {
-                    package.selected = false;
-                    return Task::none();
-                }
-
-                if settings.device.multi_user_mode {
-                    self.toggle_for_all_users(
-                        &selected_device.user_list,
-                        (i_user, i_package),
-                        toggle,
-                    );
-                } else {
-                    package.selected = toggle;
-                    if toggle {
-                        if !self.selected_packages.contains(&(i_user, i_package)) {
-                            self.selected_packages.push((i_user, i_package));
-                        }
-                    } else {
-                        self.selected_packages
-                            .retain(|&x| x.1 != i_package || x.0 != i_user);
-                    }
-                }
+                self.toggle_selection(
+                    &selected_device.user_list,
+                    i_package,
+                    toggle,
+                    settings.general.expert_mode,
+                    settings.device.multi_user_mode,
+                );
                 Task::none()
             }
-            RowMessage::ActionPressed => {
-                if let Err(error) = self.validate_action_inventories(
-                    selected_device,
-                    settings.device.multi_user_mode,
-                    &std::iter::once(i_user),
-                ) {
-                    self.error_modal = Some(error);
-                    return Task::none();
-                }
-                self.fallback_notifications.clear();
-                self.phone_packages[i_user][i_package].selected = true;
-                Task::batch(build_action_pkg_commands(
-                    &self.phone_packages,
-                    selected_device,
-                    &settings.device,
-                    (i_user, i_package),
-                ))
-            }
+            RowMessage::ActionPressed => Task::batch(self.apply_actions(
+                selected_device,
+                &settings.device,
+                settings.general.expert_mode,
+                Some(i_package),
+            )),
             RowMessage::PackagePressed => {
-                self.description = package.clone().description;
+                // The previous row can belong to a longer list of another user.
+                if let Some(previous) =
+                    self.phone_packages[i_user].get_mut(self.current_package_index)
+                {
+                    previous.current = false;
+                }
+                let package = &mut self.phone_packages[i_user][i_package];
                 self.description_content = text_editor::Content::with_text(&package.description);
                 package.current = true;
-                if self.current_package_index != i_package {
-                    self.phone_packages[i_user][self.current_package_index].current = false;
-                }
                 self.current_package_index = i_package;
                 Task::none()
             }
         }
+    }
+
+    /// Select or deselect a package of the user being displayed.
+    fn toggle_selection(
+        &mut self,
+        users: &[User],
+        i_package: usize,
+        toggle: bool,
+        expert_mode: bool,
+        multi_user_mode: bool,
+    ) {
+        let Some(user) = self.selected_user.filter(|u| !u.protected) else {
+            return;
+        };
+        let package = &mut self.phone_packages[user.index][i_package];
+        if toggle && needs_expert_mode(package) && !expert_mode {
+            package.selected = false;
+            return;
+        }
+        let users = if multi_user_mode {
+            users
+        } else {
+            std::slice::from_ref(&user)
+        };
+        self.toggle_for_users(users, (user.index, i_package), toggle, expert_mode);
+    }
+
+    /// Deselect the packages that can only be selected in expert mode.
+    pub fn deselect_unsafe(&mut self) {
+        let packages = &mut self.phone_packages;
+        self.selected_packages.retain(|&(i_user, i_package)| {
+            let package = &mut packages[i_user][i_package];
+            if needs_expert_mode(package) {
+                package.selected = false;
+            }
+            package.selected
+        });
     }
 
     fn on_apply_action_on_selection(&mut self) -> Task<Message> {
@@ -1132,161 +1229,23 @@ impl List {
     }
 
     fn on_user_selected(&mut self, user: User) -> Task<Message> {
+        if self.phone_packages.get(user.index).is_none() {
+            return Task::none();
+        }
+        if self.selected_user != Some(user) {
+            if let Some(previous) = self.selected_user
+                && let Some(rows) = self.phone_packages.get_mut(previous.index)
+                && let Some(row) = rows.get_mut(self.current_package_index)
+            {
+                row.current = false;
+            }
+            self.current_package_index = 0;
+            self.description_content = text_editor::Content::new();
+        }
         self.selected_user = Some(user);
-        self.fallback_notifications.clear();
         self.filtered_packages = (0..self.phone_packages[user.index].len()).collect();
         Self::filter_package_lists(self);
         Task::none()
-    }
-
-    #[allow(
-        clippy::too_many_lines,
-        reason = "Complex verification and fallback logic"
-    )]
-    //this functions matches the adb command to two types, when it is a soft issue and when it is a hard issue
-    // soft issue: utilizes core::sync::attempt_fallback in the case the state that wanted to be changed wasn't in fact changed
-    // hard issue: does basically nothing in most cases FIXME, besides handling enabling packages.
-    // also this really should be refactored, these are gigantic code blocks
-    fn on_verify_and_fallback(
-        &mut self,
-        res: Result<PackageInfo, AdbError>,
-        selected_device: &Phone,
-    ) -> Task<Message> {
-        match res {
-            Ok(p) => {
-                // Snapshot minimal info to move into background task
-                let i_user = p.i_user;
-                let index = p.index;
-                let pkg_name = self.phone_packages[i_user][index].name.clone();
-                let current_state = self.phone_packages[i_user][index].state;
-                let wanted_state = p.wanted_state;
-                let before_cross_user_states = p.before_cross_user_states.clone();
-                let device = selected_device.clone();
-                let user_id = device.user_list[i_user].id;
-
-                // Offload verification + potential fallback to background
-                Task::perform(
-                    async move {
-                        // Blocking ADB calls happen here (off UI thread)
-                        let actual_state_opt = device
-                            .package_user_id(user_id)
-                            .and_then(|user| query_package_state(&device.adb_id, &pkg_name, user));
-                        let actual_state_opt = match actual_state_opt {
-                            Ok(state) => state,
-                            Err(error) => {
-                                return verification_error(
-                                    i_user,
-                                    index,
-                                    current_state,
-                                    &pkg_name,
-                                    &error,
-                                );
-                            }
-                        };
-
-                        match actual_state_opt {
-                            state
-                                if state == Some(wanted_state)
-                                    || (state.is_none()
-                                        && wanted_state == PackageState::Uninstalled) =>
-                            {
-                                // Check cross-user behavior
-                                let error_modal = uad_core::sync::detect_cross_user_behavior(
-                                    &pkg_name,
-                                    device.adb_id.as_str(),
-                                    user_id,
-                                    wanted_state,
-                                    wanted_state,
-                                    &device,
-                                    &before_cross_user_states,
-                                )
-                                .map(|notification| {
-                                    format!(
-                                        "Cross-User Behavior Detected:\n\n{notification}\n\n\
-                                        This is unusual behavior that may be specific to your device manufacturer (OEM). \
-                                        The package state has been successfully changed on the target user."
-                                    )
-                                });
-
-                                VerifyAndFallbackResult {
-                                    i_user,
-                                    index,
-                                    new_state: wanted_state,
-                                    notification: None,
-                                    error_modal,
-                                }
-                            }
-                            actual_state_opt => {
-                                // Package doesn't exist (None) or has wrong state - try fallback
-                                let actual_state =
-                                    actual_state_opt.unwrap_or(PackageState::Uninstalled);
-                                // Create CorePackage for fallback
-                                let core_package = uad_core::sync::CorePackage {
-                                    name: pkg_name.clone(),
-                                    description: String::new(),
-                                    removal: Removal::All,
-                                    state: current_state,
-                                    list: UadList::Unlisted,
-                                };
-                                let fallback_result = uad_core::sync::attempt_fallback(
-                                    &core_package,
-                                    wanted_state,
-                                    actual_state,
-                                    device.user_list[i_user],
-                                    &device,
-                                );
-
-                                let state_description = match actual_state_opt {
-                                    Some(PackageState::Uninstalled) => "remains uninstalled",
-                                    Some(PackageState::Disabled) => "was disabled",
-                                    Some(PackageState::Enabled) => "was enabled",
-                                    Some(PackageState::All) => {
-                                        "unexpected state (error determining state)"
-                                    }
-                                    None => "does not exist on device",
-                                };
-
-                                let (notification, new_state) = match fallback_result {
-                                    Ok(fallback_action) => (
-                                        Some(format!(
-                                            "Package '{pkg_name}' was {} but {} instead. Fallback: {fallback_action}",
-                                            match wanted_state {
-                                                PackageState::Uninstalled => "uninstalled",
-                                                PackageState::Disabled => "disabled",
-                                                PackageState::Enabled => "enabled",
-                                                PackageState::All => "modified",
-                                            },
-                                            state_description
-                                        )),
-                                        actual_state,
-                                    ),
-                                    Err(err) => (
-                                        Some(format!(
-                                            "Package '{pkg_name}' verification failed: {err}"
-                                        )),
-                                        current_state, // no change if fallback failed
-                                    ),
-                                };
-
-                                VerifyAndFallbackResult {
-                                    i_user,
-                                    index,
-                                    new_state,
-                                    notification,
-                                    error_modal: None,
-                                }
-                            }
-                        }
-                    },
-                    Message::VerifyAndFallbackFinished,
-                )
-            }
-
-            Err(error) => {
-                self.error_modal = Some(error.to_string());
-                Task::none()
-            }
-        }
     }
 
     fn on_modal_user_selected(
@@ -1296,7 +1255,6 @@ impl List {
         selected_device: &mut Phone,
         list_update_state: &mut UadListState,
     ) -> Task<Message> {
-        self.selected_user = Some(user);
         self.update(
             settings,
             selected_device,
@@ -1305,26 +1263,29 @@ impl List {
         )
     }
 
-    fn on_clear_selected_packages(&mut self) -> Task<Message> {
-        self.selected_packages = Vec::new();
-        Task::none()
-    }
-
     /// Select the already selected packages for every user,
     /// as if they had been selected with multi-user mode enabled.
-    pub fn select_for_all_users(&mut self, users: &[User]) {
+    pub fn select_for_all_users(&mut self, users: &[User], expert_mode: bool) {
         for selection in self.selected_packages.clone() {
-            self.toggle_for_all_users(users, selection, true);
+            self.toggle_for_users(users, selection, true, expert_mode);
         }
     }
 
-    /// Select or deselect the package of `selection` for every user.
-    fn toggle_for_all_users(&mut self, users: &[User], selection: (usize, usize), toggle: bool) {
+    /// Select or deselect the package of `selection` for `users`.
+    fn toggle_for_users(
+        &mut self,
+        users: &[User],
+        selection: (usize, usize),
+        toggle: bool,
+        expert_mode: bool,
+    ) {
         for u in users.iter().filter(|u| !u.protected) {
             let Some(i_package) = same_package(&self.phone_packages, selection, u.index) else {
                 continue;
             };
-            self.phone_packages[u.index][i_package].selected = toggle;
+            let row = &mut self.phone_packages[u.index][i_package];
+            let toggle = toggle && (expert_mode || !needs_expert_mode(row));
+            row.selected = toggle;
             if !toggle {
                 self.selected_packages
                     .retain(|&x| x != (u.index, i_package));
@@ -1405,22 +1366,6 @@ impl List {
         Task::none()
     }
 }
-fn verification_error(
-    i_user: usize,
-    index: usize,
-    state: PackageState,
-    name: &str,
-    error: &str,
-) -> VerifyAndFallbackResult {
-    VerifyAndFallbackResult {
-        i_user,
-        index,
-        new_state: state,
-        notification: Some(format!("Could not verify the state of '{name}': {error}")),
-        error_modal: None,
-    }
-}
-
 fn error_view<'a>(
     error: &'a str,
     content: Column<'a, Message, Theme, Renderer>,
@@ -1502,6 +1447,11 @@ fn waiting_view<'a>(
         .into()
 }
 
+/// Removing an Unsafe package needs expert mode. Restoring one does not.
+fn needs_expert_mode(package: &PackageRow) -> bool {
+    package.removal == Removal::Unsafe && package.state == PackageState::Enabled
+}
+
 /// Find the package of `selection` in the list of another user.
 ///
 /// Each user has its own list, and a package can be missing from some of them,
@@ -1512,14 +1462,15 @@ fn same_package(
     i_user: usize,
 ) -> Option<usize> {
     let name = &packages.get(selection.0)?.get(selection.1)?.name;
-    let user_packages = packages.get(i_user)?;
-    if user_packages
-        .get(selection.1)
-        .is_some_and(|p| p.name == *name)
-    {
-        return Some(selection.1);
+    find_package(packages.get(i_user)?, name, selection.1)
+}
+
+/// Find a package by name, looking first at the row it is expected on.
+fn find_package(packages: &[PackageRow], name: &str, expected: usize) -> Option<usize> {
+    if packages.get(expected).is_some_and(|p| p.name == name) {
+        return Some(expected);
     }
-    user_packages.iter().position(|p| p.name == *name)
+    packages.iter().position(|p| p.name == name)
 }
 
 /// The users the action of `selection` applies to, with the ADB commands to run for each.
@@ -1527,98 +1478,210 @@ fn plan_pkg_action(
     packages: &[Vec<PackageRow>],
     device: &Phone,
     settings: &DeviceSettings,
+    expert_mode: bool,
     selection: (usize, usize),
-) -> Result<Vec<(User, PackageInfo, Vec<String>)>, String> {
+) -> Result<Vec<(PackageInfo, Vec<String>)>, String> {
+    if device
+        .user_list
+        .get(selection.0)
+        .is_none_or(|user| user.protected)
+    {
+        return Ok(Vec::new());
+    }
     let pkg = &packages[selection.0][selection.1];
+    if needs_expert_mode(pkg) && !expert_mode {
+        return Ok(Vec::new());
+    }
     let wanted_state = pkg.state.opposite(settings.disable_mode);
 
     let mut plan = vec![];
     for u in device.user_list.iter().filter(|u| !u.protected) {
+        // Only the initiating user, unless multi-user mode extends the action to every user.
+        if u.index != selection.0 && !settings.multi_user_mode {
+            continue;
+        }
         let Some(index) = same_package(packages, selection, u.index) else {
             continue;
         };
         let u_pkg = &packages[u.index][index];
-        // Only the initiating user, unless multi-user mode extends the action
-        // to the other users the package is selected for.
-        if u.index != selection.0 && !(settings.multi_user_mode && u_pkg.selected) {
+        if u_pkg.removal == Removal::Unsafe && wanted_state != PackageState::Enabled && !expert_mode
+        {
             continue;
         }
         let p_info = PackageInfo {
             i_user: u.index,
             index,
-            removal: pkg.removal.to_string(),
+            allow_removal: expert_mode || u_pkg.removal != Removal::Unsafe,
+            device: device.clone(),
+            user: *u,
+            name: u_pkg.name.clone(),
+            state: u_pkg.state,
             wanted_state,
             // Will be filled asynchronously before running the adb action
             before_cross_user_states: vec![],
         };
         let actions = apply_pkg_state_commands(&u_pkg.into(), wanted_state, *u, device)?;
-        plan.push((*u, p_info, actions));
+        plan.push((p_info, actions));
+    }
+    // An action changes the package of its own user on purpose. To detect unexpected
+    // changes, each one only watches the users that no action is planned for.
+    let targeted: Vec<u16> = plan
+        .iter()
+        .filter(|(_, actions)| !actions.is_empty())
+        .map(|(info, _)| info.user.id)
+        .collect();
+    for (info, _) in &mut plan {
+        let own = info.user.id;
+        info.device
+            .user_list
+            .retain(|u| u.id == own || !targeted.contains(&u.id));
     }
     Ok(plan)
 }
 
-fn build_action_pkg_commands(
-    packages: &[Vec<PackageRow>],
-    device: &Phone,
-    settings: &DeviceSettings,
-    selection: (usize, usize),
-) -> Vec<Task<Message>> {
-    let mut commands = vec![];
-    let plan = match plan_pkg_action(packages, device, settings, selection) {
-        Ok(plan) => plan,
-        Err(error) => return vec![Task::done(Message::VerifyAndFallback(Err(error.into())))],
-    };
-    for (u, p_info, actions) in plan {
-        for (j, action) in actions.into_iter().enumerate() {
-            let p_info = p_info.clone();
-            // Clone data before async block to avoid borrowing issues
-            let device_serial = device.adb_id.clone();
-            let package_name = packages[p_info.i_user][p_info.index].name.clone();
-            let user_id = u.id;
-            let phone = device.clone();
-            // In the end there is only one package state change
-            // even if we run multiple adb commands
-            commands.push(Task::perform(
-                async move {
-                    run_adb_action_with_before_states(
-                        &device_serial,
-                        &action,
-                        p_info,
-                        &package_name,
-                        user_id,
-                        &phone,
-                    )
-                },
-                if j == 0 {
-                    Message::VerifyAndFallback
-                } else {
-                    |_| Message::Nothing
-                },
-            ));
-        }
-    }
-    commands
+/// Queue the ADB commands of a planned action.
+fn pkg_action_tasks(plan: Vec<(PackageInfo, Vec<String>)>) -> Vec<Task<Message>> {
+    plan.into_iter()
+        .filter(|(_, actions)| !actions.is_empty())
+        .map(|(p_info, actions)| {
+            Task::perform(
+                async move { run_package_action(&actions, p_info) },
+                Message::VerifyAndFallbackFinished,
+            )
+        })
+        .collect()
 }
 
-fn run_adb_action_with_before_states(
-    device_serial: &str,
-    action: &str,
-    mut p_info: PackageInfo,
-    package_name: &str,
-    target_user_id: u16,
-    phone: &Phone,
-) -> Result<PackageInfo, AdbError> {
-    // Capture before-state in background to avoid blocking UI thread
-    let before_states = uad_core::sync::capture_cross_user_states(
-        package_name,
-        device_serial,
-        target_user_id,
-        phone,
+fn run_package_action(actions: &[String], mut info: PackageInfo) -> VerifyAndFallbackResult {
+    use uad_core::sync::{capture_cross_user_states, run_adb_shell_action};
+
+    info.before_cross_user_states =
+        capture_cross_user_states(&info.name, &info.device.adb_id, info.user.id, &info.device);
+    let mut result = VerifyAndFallbackResult {
+        info,
+        new_state: None,
+        ran: false,
+        notification: None,
+        error_modal: None,
+    };
+    let mut cleanup_complete = true;
+    for command in actions {
+        if let Err(error) = run_adb_shell_action(&result.info.device.adb_id, command) {
+            if !result.ran {
+                result.error_modal = Some(format!(
+                    "{} ({}): {error}",
+                    result.info.name, result.info.user
+                ));
+                return result;
+            }
+            add_note(
+                &mut result,
+                format!("Package cleanup incomplete. Failed command: {command}. {error}"),
+            );
+            cleanup_complete = false;
+            break;
+        }
+        result.ran = true;
+    }
+    if let Err(error) = verify_action(&mut result, cleanup_complete) {
+        // Listed with the other notifications: several packages can fail in one batch.
+        let note = format!(
+            "Package '{}' (user {}) verification failed: {error}",
+            result.info.name, result.info.user.id
+        );
+        add_note(&mut result, note);
+    }
+    result
+}
+
+fn add_note(result: &mut VerifyAndFallbackResult, note: String) {
+    result.notification = Some(match result.notification.take() {
+        Some(notes) => format!("{notes}\n{note}"),
+        None => note,
+    });
+}
+
+fn verify_action(result: &mut VerifyAndFallbackResult, allow_recovery: bool) -> Result<(), String> {
+    use uad_core::sync::{
+        CorePackage, detect_cross_user_behavior, run_fallback_commands, verify_fallback_state,
+    };
+
+    let info = &result.info;
+    let finish_action = |reinstalled| {
+        info.device
+            .finish_package_action(info.user, &info.name, reinstalled)
+            .map(|state| state.unwrap_or(PackageState::Uninstalled))
+            .map_err(|error| error.to_string())
+    };
+    let actual = finish_action(
+        allow_recovery
+            && info.state == PackageState::Uninstalled
+            && info.wanted_state == PackageState::Enabled,
+    )?;
+    result.new_state = Some(actual);
+    if actual == info.wanted_state {
+        result.error_modal = detect_cross_user_behavior(
+            &info.name,
+            &info.device.adb_id,
+            info.user.id,
+            info.wanted_state,
+            actual,
+            &info.device,
+            &info.before_cross_user_states,
+        )
+        .map(|details| {
+            format!(
+                "Cross-User Behavior Detected:\n\n{details}\n\n\
+                This is unusual behavior that may be specific to your device manufacturer (OEM). \
+                The package state has been successfully changed on the target user."
+            )
+        });
+        return Ok(());
+    }
+    if !allow_recovery {
+        return Ok(());
+    }
+    // Recovery starts by removing or disabling the package, unless it is already uninstalled.
+    if !info.allow_removal && actual != PackageState::Uninstalled {
+        return Err("Recovery would require removing an Unsafe package.".into());
+    }
+    let pkg = CorePackage {
+        name: info.name.clone(),
+        description: String::new(),
+        removal: Removal::All,
+        state: actual,
+        list: UadList::Unlisted,
+    };
+    let fallback = run_fallback_commands(&pkg, info.wanted_state, actual, info.user, &info.device);
+    // Even a failed recovery can have changed the package.
+    let confirmed = finish_action(matches!(fallback, Ok((PackageState::Enabled, _))));
+    result.new_state = confirmed.as_ref().ok().copied();
+    let (expected, action) = fallback.map_err(|error| match &confirmed {
+        Ok(_) => error.to_string(),
+        Err(read_error) => {
+            format!("{error}\nCould not verify the final package state: {read_error}")
+        }
+    })?;
+    let confirmed = confirmed?;
+    verify_fallback_state(expected, confirmed)?;
+    let note = format!(
+        "Package '{}' was {} but {} instead. Fallback: {action}",
+        info.name,
+        match info.wanted_state {
+            PackageState::Uninstalled => "uninstalled",
+            PackageState::Disabled => "disabled",
+            PackageState::Enabled => "enabled",
+            PackageState::All => "modified",
+        },
+        match actual {
+            PackageState::Uninstalled => "remains uninstalled",
+            PackageState::Disabled => "was disabled",
+            PackageState::Enabled => "was enabled",
+            PackageState::All => "unexpected state (error determining state)",
+        }
     );
-    p_info.before_cross_user_states = before_states;
-    // Run the ADB action
-    uad_core::sync::run_adb_shell_action(device_serial, action)?;
-    Ok(p_info)
+    add_note(result, note);
+    Ok(())
 }
 
 fn recap<'a>(settings: &Settings, recap: &SummaryEntry) -> Element<'a, Message, Theme, Renderer> {
@@ -1671,33 +1734,6 @@ fn recap<'a>(settings: &Settings, recap: &SummaryEntry) -> Element<'a, Message, 
 mod tests {
     use super::*;
 
-    #[test]
-    fn restore_progress_shows_the_package_of_the_restored_user() {
-        let work_package = PackageRow::new(
-            "com.example.work",
-            "",
-            Removal::Recommended,
-            PackageState::Enabled,
-            UadList::Misc,
-            false,
-            false,
-        );
-        // The owner (user index 0) is selected, the restored package belongs to index 1.
-        let mut view = List {
-            selected_user: Some(User::default()),
-            phone_packages: vec![vec![], vec![work_package]],
-            ..List::default()
-        };
-        let _ = view.on_restoring_device(Ok(PackageInfo {
-            i_user: 1,
-            ..PackageInfo::default()
-        }));
-        assert!(matches!(
-            view.loading_state,
-            LoadingState::RestoringDevice(name) if name == "com.example.work"
-        ));
-    }
-
     /// Two users with the same three packages. The owner has the last two selected.
     fn view_with_selection() -> List {
         let packages: Vec<PackageRow> = ["com.example.a", "com.example.b", "com.example.c"]
@@ -1728,21 +1764,6 @@ mod tests {
         view
     }
 
-    #[test]
-    fn finished_action_keeps_the_other_packages_selected() {
-        let mut view = view_with_selection();
-        let _ = view.on_verify_and_fallback_finished(VerifyAndFallbackResult {
-            i_user: 0,
-            index: 1,
-            new_state: PackageState::Uninstalled,
-            notification: None,
-            error_modal: None,
-        });
-        assert!(!view.phone_packages[0][1].selected);
-        assert!(view.phone_packages[0][2].selected);
-        assert_eq!(view.selected_packages, [(0, 2)]);
-    }
-
     /// The owner and a work profile.
     fn two_users() -> Phone {
         let work = User {
@@ -1764,49 +1785,147 @@ mod tests {
         }
     }
 
+    /// Result of the action of `selection`, for the user it was started from.
+    fn finished(view: &List, selection: (usize, usize)) -> VerifyAndFallbackResult {
+        let plan = plan_pkg_action(
+            &view.phone_packages,
+            &two_users(),
+            &settings(false),
+            false,
+            selection,
+        )
+        .unwrap();
+        VerifyAndFallbackResult {
+            info: plan[0].0.clone(),
+            new_state: Some(PackageState::Uninstalled),
+            ran: true,
+            notification: None,
+            error_modal: None,
+        }
+    }
+
+    #[test]
+    fn finished_action_keeps_the_other_packages_selected() {
+        let mut view = view_with_selection();
+        let result = finished(&view, (0, 1));
+        let _ = view.on_verify_and_fallback_finished(result, &two_users(), false);
+        assert!(!view.phone_packages[0][1].selected);
+        assert!(view.phone_packages[0][2].selected);
+        assert_eq!(view.selected_packages, [(0, 2)]);
+    }
+
+    #[test]
+    fn finished_action_updates_the_package_it_was_started_for() {
+        let mut view = view_with_selection();
+        let result = finished(&view, (0, 1));
+
+        // Another device was selected in the meantime: nothing is updated.
+        let other = Phone {
+            adb_id: "other".to_string(),
+            ..two_users()
+        };
+        let _ = view.on_verify_and_fallback_finished(result.clone(), &other, false);
+        assert_eq!(view.phone_packages[0][1].state, PackageState::Enabled);
+        assert_eq!(view.selected_packages, [(0, 1), (0, 2)]);
+
+        // The list was reloaded without its first package: the rows are shifted.
+        view.phone_packages[0].remove(0);
+        view.selected_packages = vec![(0, 0), (0, 1)];
+        let _ = view.on_verify_and_fallback_finished(result, &two_users(), false);
+        let states: Vec<_> = view.phone_packages[0].iter().map(|p| p.state).collect();
+        assert_eq!(states, [PackageState::Uninstalled, PackageState::Enabled]);
+        assert_eq!(view.selected_packages, [(0, 1)]);
+    }
+
     #[test]
     fn multi_user_mode_selects_the_same_packages_for_every_user() {
         let mut view = view_with_selection();
-        view.select_for_all_users(&two_users().user_list);
+        view.select_for_all_users(&two_users().user_list, false);
         let selected: Vec<bool> = view.phone_packages[1].iter().map(|p| p.selected).collect();
         assert_eq!(selected, [false, true, true]);
         assert_eq!(view.selected_packages, [(0, 1), (0, 2), (1, 1), (1, 2)]);
     }
 
     #[test]
+    fn unsafe_packages_need_expert_mode_to_be_selected() {
+        let mut view = view_with_selection();
+        let users = two_users().user_list;
+        view.phone_packages[0][0].removal = Removal::Unsafe;
+        view.phone_packages[0][1].removal = Removal::Unsafe;
+
+        view.toggle_selection(&users, 0, true, false, false);
+        assert_eq!(view.selected_packages, [(0, 1), (0, 2)]);
+        view.toggle_selection(&users, 0, true, true, false);
+        assert_eq!(view.selected_packages, [(0, 1), (0, 2), (0, 0)]);
+
+        // Without expert mode, an Unsafe package can still be deselected.
+        view.toggle_selection(&users, 0, false, false, false);
+        assert_eq!(view.selected_packages, [(0, 1), (0, 2)]);
+        assert!(!view.phone_packages[0][0].selected);
+
+        // Restoring an Unsafe package does not need expert mode.
+        view.phone_packages[0][0].state = PackageState::Uninstalled;
+        view.toggle_selection(&users, 0, true, false, false);
+        assert_eq!(view.selected_packages, [(0, 1), (0, 2), (0, 0)]);
+
+        // Leaving expert mode deselects the Unsafe packages that would be removed.
+        view.deselect_unsafe();
+        assert_eq!(view.selected_packages, [(0, 2), (0, 0)]);
+        assert!(!view.phone_packages[0][1].selected);
+    }
+
+    #[test]
     fn apply_runs_each_package_once_from_the_reviewed_user() {
         let mut view = view_with_selection();
         let phone = two_users();
-        view.select_for_all_users(&phone.user_list);
+        view.select_for_all_users(&phone.user_list, false);
         // The second package is already uninstalled for the work profile.
         view.phone_packages[1][1].state = PackageState::Uninstalled;
 
         // The owner is under review: uninstall the second package for the owner only,
         // and the third one for both users.
-        let commands = view.apply_selection(&phone, &settings(true));
+        let commands = view.apply_actions(&phone, &settings(true), false, None);
         assert_eq!(commands.len(), 3);
-        assert_eq!(view.selected_packages, [(0, 1), (0, 2)]);
-        assert!(view.phone_packages[1].iter().all(|p| !p.selected));
+        // A package stays selected until its own action succeeds.
+        assert_eq!(view.selected_packages, [(0, 1), (0, 2), (1, 2)]);
+        let selected: Vec<bool> = view.phone_packages[1].iter().map(|p| p.selected).collect();
+        assert_eq!(selected, [false, false, true]);
     }
 
     #[test]
     fn every_user_gets_the_action_of_the_user_under_review() {
         let mut view = view_with_selection();
-        let phone = two_users();
-        view.select_for_all_users(&phone.user_list);
         // The second package is disabled for the work profile.
         view.phone_packages[1][1].state = PackageState::Disabled;
 
-        let plan: Vec<_> = plan_pkg_action(&view.phone_packages, &phone, &settings(true), (0, 1))
-            .unwrap()
-            .into_iter()
-            .map(|(user, _, commands)| (user.id, commands))
-            .collect();
+        // Whether it comes from the review or from the button of a row,
+        // multi-user mode extends the action to every user.
+        let plan: Vec<_> = plan_pkg_action(
+            &view.phone_packages,
+            &two_users(),
+            &settings(true),
+            false,
+            (0, 1),
+        )
+        .unwrap()
+        .into_iter()
+        .map(|(info, commands)| (info.user.id, info.state, info.wanted_state, commands))
+        .collect();
         assert_eq!(
             plan,
             [
-                (0, vec!["pm uninstall --user 0 com.example.b".to_string()]),
-                (10, vec!["pm uninstall --user 10 com.example.b".to_string()]),
+                (
+                    0,
+                    PackageState::Enabled,
+                    PackageState::Uninstalled,
+                    vec!["pm uninstall --user 0 com.example.b".to_string()]
+                ),
+                (
+                    10,
+                    PackageState::Disabled,
+                    PackageState::Uninstalled,
+                    vec!["pm uninstall --user 10 com.example.b".to_string()]
+                ),
             ]
         );
     }
@@ -1818,18 +1937,17 @@ mod tests {
         // The work profile does not list the first package: its rows are shifted.
         view.phone_packages[1].remove(0);
 
-        view.select_for_all_users(&phone.user_list);
+        view.select_for_all_users(&phone.user_list, false);
         assert_eq!(view.selected_packages, [(0, 1), (0, 2), (1, 0), (1, 1)]);
 
         // Deselecting the second package deselects it for the work profile too.
-        view.toggle_for_all_users(&phone.user_list, (0, 1), false);
+        view.toggle_for_users(&phone.user_list, (0, 1), false, false);
         assert_eq!(view.selected_packages, [(0, 2), (1, 1)]);
         assert!(!view.phone_packages[1][0].selected);
 
         // The third package is uninstalled for both users.
-        let commands = view.apply_selection(&phone, &settings(true));
+        let commands = view.apply_actions(&phone, &settings(true), false, None);
         assert_eq!(commands.len(), 2);
-        assert_eq!(view.selected_packages, [(0, 2)]);
     }
 
     #[test]
@@ -1841,126 +1959,226 @@ mod tests {
                 view.phone_packages[1][i_package].selected = true;
                 view.selected_packages.push((1, i_package));
             }
-            let commands = view.apply_selection(&two_users(), &settings(multi_user_mode));
+            let commands =
+                view.apply_actions(&two_users(), &settings(multi_user_mode), false, None);
             (commands.len(), view.selected_packages)
         };
+        let selection = vec![(0, 1), (0, 2), (1, 0), (1, 1)];
 
         // The owner is under review, with the second and third packages selected.
-        assert_eq!(apply(false), (2, vec![(0, 1), (0, 2), (1, 0), (1, 1)]));
-        // In multi-user mode, the second package of the work profile follows the owner.
-        assert_eq!(apply(true), (3, vec![(0, 1), (0, 2), (1, 0)]));
+        assert_eq!(apply(false), (2, selection.clone()));
+        // In multi-user mode, they are also uninstalled for the work profile.
+        assert_eq!(apply(true), (4, selection));
     }
 
     #[test]
-    fn failed_profile_load_allows_selection_but_blocks_actions_targeting_that_profile() {
-        let owner = User::default();
-        let work = User {
-            id: 10,
-            index: 1,
-            protected: false,
-        };
-        let phone = Phone {
-            adb_id: "test phone".into(),
-            user_list: vec![owner, work],
-            ..Phone::default()
-        };
-        let package = PackageRow::new(
-            "com.example.app",
-            "",
-            Removal::Recommended,
-            PackageState::Enabled,
-            UadList::Misc,
-            false,
-            false,
-        );
-        let mut view = List::default();
-        let _ = view.on_apply_filters(
-            &phone.adb_id,
-            vec![Ok(vec![package]), Err("device offline".into())],
-            &phone,
-        );
+    fn unreadable_target_blocks_row_and_bulk_actions() {
+        let mut view = view_with_selection();
+        let mut phone = two_users();
+        view.phone_packages[1].clear();
+        view.inventory_errors.insert(1, "device offline".into());
+        for single in [Some(1), None] {
+            view.error_modal = Some("Earlier refusal on another phone".into());
+            assert!(
+                view.apply_actions(&phone, &settings(true), false, single)
+                    .is_empty()
+            );
+            let error = view.error_modal.take().unwrap();
+            assert!(error.starts_with("Earlier refusal on another phone\n\n"));
+            assert!(error.contains("user 10") && error.contains("device offline"));
+        }
+        assert!(view.pending_actions.is_empty());
         assert_eq!(
-            view.inventory_errors.get(&work.index).map(String::as_str),
-            Some("device offline")
+            view.apply_actions(&phone, &settings(false), false, None)
+                .len(),
+            2
         );
+        phone.user_list[1].protected = true;
+        assert_eq!(
+            view.apply_actions(&phone, &settings(true), false, None)
+                .len(),
+            2
+        );
+    }
 
-        view.toggle_for_all_users(&[owner], (0, 0), true);
-        view.select_for_all_users(&phone.user_list);
-        assert_eq!(view.selected_packages, [(0, 0)]);
-        assert!(view.phone_packages[work.index].is_empty());
-
+    #[test]
+    fn a_protected_profile_cannot_start_a_multi_user_action() {
+        let mut view = view_with_selection();
+        let mut phone = two_users();
+        phone.user_list[1].protected = true;
+        let _ = view.on_user_selected(phone.user_list[1]);
+        view.toggle_selection(&phone.user_list, 0, true, false, true);
+        assert!(!view.phone_packages[0][0].selected);
         assert!(
-            view.validate_action_inventories(&phone, false, &std::iter::once(0))
-                .is_ok()
-        );
-        assert_eq!(
-            view.validate_action_inventories(&phone, true, &std::iter::once(0)),
-            Err("Could not read user 10: device offline. Refresh the device and try again.".into())
+            view.apply_actions(&phone, &settings(true), false, Some(0))
+                .is_empty()
         );
     }
 
     #[test]
-    fn apply_uses_the_reviewed_profile_state_for_each_copy() {
-        let owner = User::default();
-        let work = User {
-            id: 10,
-            index: 1,
-            protected: false,
-        };
-        let phone = Phone {
-            adb_id: "test phone".into(),
-            android_sdk: 35,
-            user_list: vec![owner, work],
-            ..Phone::default()
-        };
-        let owner_package = PackageRow::new(
-            "com.example.app",
-            "",
-            Removal::Recommended,
-            PackageState::Enabled,
-            UadList::Misc,
-            true,
-            false,
-        );
-        let work_package = PackageRow {
-            state: PackageState::Disabled,
-            selected: false,
-            ..owner_package.clone()
-        };
-        let mut view = List {
-            selected_user: Some(owner),
-            phone_packages: vec![vec![owner_package], vec![work_package]],
-            selected_packages: vec![(0, 0)],
-            ..List::default()
-        };
-        view.select_for_all_users(&phone.user_list);
-        assert_eq!(view.selected_packages, [(0, 0), (1, 0)]);
+    fn switching_users_clears_the_highlight_and_description_together() {
+        let mut view = view_with_selection();
+        let mut phone = two_users();
+        for (user, index) in [(0, 1), (1, 2), (0, 0)] {
+            let _ = view.on_user_selected(phone.user_list[user]);
+            assert_eq!(view.description_content.text().trim(), "");
+            assert!(!view.phone_packages.iter().flatten().any(|row| row.current));
+            view.phone_packages[user][index].description = format!("Advice for {user}/{index}");
+            let _ = view.on_list_row(
+                index,
+                &RowMessage::PackagePressed,
+                &Settings::default(),
+                &mut phone,
+            );
+            assert_eq!(
+                view.description_content.text().trim(),
+                format!("Advice for {user}/{index}")
+            );
+        }
+    }
 
-        let settings = DeviceSettings {
-            multi_user_mode: true,
-            ..DeviceSettings::default()
-        };
-        let plan = plan_pkg_action(&view.phone_packages, &phone, &settings, (0, 0));
-        let actions: Vec<_> = plan
-            .unwrap()
-            .into_iter()
-            .map(|(user, info, commands)| (user.id, info.wanted_state, commands))
-            .collect();
-        assert_eq!(
-            actions,
-            [
-                (
-                    0,
-                    PackageState::Uninstalled,
-                    vec!["pm uninstall --user 0 com.example.app".to_string()]
-                ),
-                (
-                    10,
-                    PackageState::Uninstalled,
-                    vec!["pm uninstall --user 10 com.example.app".to_string()]
-                ),
-            ]
+    #[test]
+    fn reloading_the_packages_resets_the_selection_and_the_user() {
+        let mut view = view_with_selection();
+        // The work profile is displayed, and the new device has a single user.
+        view.selected_user = Some(two_users().user_list[1]);
+        let _ = view.on_apply_filters("", vec![Ok(vec![])], &two_users());
+        assert_eq!(view.selected_packages, []);
+        assert_eq!(view.selected_user, Some(User::default()));
+    }
+
+    #[test]
+    fn the_initial_selection_uses_the_discovered_user_and_index() {
+        let mut phone = two_users();
+        phone.user_list.swap(0, 1);
+        for (index, user) in phone.user_list.iter_mut().enumerate() {
+            user.index = index;
+        }
+        let mut view = List::default();
+        let _ = view.on_apply_filters("", vec![Ok(vec![]), Ok(vec![])], &phone);
+        assert_eq!(view.selected_user, Some(phone.user_list[1])); // owner at index 1
+        phone.user_list.truncate(1);
+        let _ = view.on_apply_filters("", vec![Ok(vec![])], &phone);
+        assert_eq!(view.selected_user, Some(phone.user_list[0])); // only user 10 remains
+    }
+
+    #[test]
+    fn packages_of_another_device_are_not_displayed() {
+        let mut view = view_with_selection();
+        // These packages finished loading after another device was selected.
+        let _ = view.on_apply_filters("previous-device", vec![Ok(vec![])], &two_users());
+        assert_eq!(view.phone_packages[0].len(), 3);
+        assert_eq!(view.selected_packages, [(0, 1), (0, 2)]);
+    }
+
+    #[test]
+    fn review_cannot_turn_an_unsafe_restore_into_a_removal() {
+        let mut view = view_with_selection();
+        let phone = two_users();
+        for rows in &mut view.phone_packages {
+            rows[0].removal = Removal::Unsafe;
+        }
+        view.phone_packages[0][0].state = PackageState::Disabled;
+        view.toggle_selection(&phone.user_list, 0, true, false, true);
+        view.select_for_all_users(&phone.user_list, false);
+        assert!(view.phone_packages[0][0].selected);
+        assert!(!view.phone_packages[1][0].selected);
+        // Apply also checks the action in case the selection outlived a state change.
+        assert!(
+            plan_pkg_action(&view.phone_packages, &phone, &settings(true), false, (1, 0))
+                .unwrap()
+                .is_empty()
         );
-        assert_eq!(view.apply_selection(&phone, &settings).len(), 2);
+        assert_eq!(
+            view.apply_actions(&phone, &settings(true), false, Some(0))
+                .len(),
+            1
+        );
+        view.selected_user = Some(phone.user_list[1]);
+        assert_eq!(
+            view.apply_actions(&phone, &settings(true), true, Some(0))
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn failed_actions_are_reported_and_deselected_once_they_ran() {
+        let mut view = view_with_selection();
+        // The action ran but could not be confirmed.
+        let mut unverified = finished(&view, (0, 1));
+        unverified.new_state = None;
+        unverified.notification = Some("unverified".to_string());
+        // ADB refused the action.
+        let mut refused = finished(&view, (0, 2));
+        refused.new_state = None;
+        refused.ran = false;
+        refused.error_modal = Some("refused".to_string());
+
+        // Messages are shown even if another device was selected in the meantime.
+        let other = Phone {
+            adb_id: "other".to_string(),
+            ..two_users()
+        };
+        let _ = view.on_verify_and_fallback_finished(unverified.clone(), &other, false);
+        let _ = view.on_verify_and_fallback_finished(refused, &two_users(), false);
+        let _ = view.on_verify_and_fallback_finished(unverified, &two_users(), false);
+
+        assert_eq!(view.fallback_notifications, ["unverified", "unverified"]);
+        assert_eq!(view.error_modal.as_deref(), Some("refused"));
+        assert_eq!(view.phone_packages[0][1].state, PackageState::Enabled);
+        assert_eq!(view.selected_packages, [(0, 2)]);
+
+        // They are still listed once the packages of the other device are loaded.
+        let _ = view.on_apply_filters("other", vec![Ok(vec![]), Ok(vec![])], &other);
+        assert_eq!(view.fallback_notifications.len(), 2);
+    }
+
+    #[test]
+    fn batch_refusals_stay_together_until_the_modal_is_closed() {
+        let mut view = view_with_selection();
+        let phone = two_users();
+        for index in [1, 2] {
+            let mut result = finished(&view, (0, index));
+            result.ran = false;
+            result.new_state = None;
+            result.error_modal = Some(format!("{} (user 0): refused", result.info.name));
+            let _ = view.on_verify_and_fallback_finished(result, &phone, false);
+        }
+        assert_eq!(
+            view.error_modal.as_deref(),
+            Some("com.example.b (user 0): refused\n\ncom.example.c (user 0): refused")
+        );
+        assert_eq!(view.selected_packages, [(0, 1), (0, 2)]);
+        // Review and export can both cover an unread error.
+        view.selection_modal = true;
+        view.export_modal = Some("selection.txt".into());
+        let _ = view.on_modal_hide();
+        let _ = view.on_modal_hide();
+        assert!(view.error_modal.is_some());
+        let _ = view.on_modal_hide();
+        assert!(view.error_modal.is_none());
+    }
+
+    #[test]
+    fn actions_only_watch_the_users_they_leave_alone() {
+        let view = view_with_selection();
+        let watched = |multi_user_mode| -> Vec<Vec<u16>> {
+            plan_pkg_action(
+                &view.phone_packages,
+                &two_users(),
+                &settings(multi_user_mode),
+                false,
+                (0, 1),
+            )
+            .unwrap()
+            .iter()
+            .map(|(info, _)| info.device.user_list.iter().map(|u| u.id).collect())
+            .collect()
+        };
+        // The owner's action must notice a change for the work profile.
+        assert_eq!(watched(false), [[0, 10]]);
+        // Both are uninstalled on purpose: neither is a surprise for the other.
+        assert_eq!(watched(true), [vec![0], vec![10]]);
     }
 }
