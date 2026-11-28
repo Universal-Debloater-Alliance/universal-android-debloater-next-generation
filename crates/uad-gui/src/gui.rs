@@ -261,7 +261,9 @@ impl UadGui {
                     SettingsMessage::ExpertMode(false) => self.apps_view.deselect_unsafe(),
                     _ => (),
                 }
-                self.settings_view
+                let previous_mode = self.settings_view.device.disable_mode;
+                let task = self
+                    .settings_view
                     .update(
                         &self.selected_device.clone().unwrap_or_default(),
                         &self.apps_view,
@@ -269,7 +271,12 @@ impl UadGui {
                         msg,
                         self.apps_view.selected_user,
                     )
-                    .map(Message::SettingsAction)
+                    .map(Message::SettingsAction);
+                if previous_mode != self.settings_view.device.disable_mode {
+                    self.apps_view
+                        .deselect_changed_retries(self.settings_view.device.disable_mode);
+                }
+                task
             }
             Message::AboutAction(msg) => {
                 self.about_view.update(msg.clone());
