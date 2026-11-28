@@ -1263,141 +1263,8 @@ impl List {
                 )
             }
 
-            //this is an example of how errors should be done, this is hard to implement however.
-            // Err(AdbError::SecurityException(err)) => {
-
-            // }
-            //FIXME: this has to be changed as soon as possible, generic errors are bad practice
-            // keep in mind most solutions to hard errors like this are going to be hacky
-            // and weird.
-            Err(AdbError::Generic(err)) => {
-                // this is such a hacky solution
-                if err.contains("Shell cannot change component state") {
-                    // look for the "pm enable --user " to get the command
-                    if let Some(start_index) = err.find("pm enable --user ") {
-                        // slice the string starting from the end of the prefix
-                        let remainder = &err[start_index + "pm enable --user ".len()..];
-                        // split by whitespace to get the arguments: [ID, PACKAGE, ...]
-                        let parts: Vec<&str> = remainder.split_whitespace().collect();
-
-                        if parts.len() >= 2 {
-                            let user_id_str = parts[0];
-                            let pkg_name_str = parts[1];
-
-                            let found_user = selected_device
-                                .user_list
-                                .iter()
-                                .enumerate()
-                                .find(|(_, u)| u.id.to_string() == user_id_str);
-
-                            if let Some((i_user, user_ref)) = found_user {
-                                // find the package index
-                                let found_pkg = self.phone_packages[i_user]
-                                    .iter()
-                                    .enumerate()
-                                    .find(|(_, p)| p.name == pkg_name_str);
-
-                                if let Some((index, _)) = found_pkg {
-                                    let user = *user_ref;
-                                    let device = selected_device.clone();
-                                    let pkg_name = pkg_name_str.to_string();
-                                    let current_state = self.phone_packages[i_user][index].state;
-
-                                    // fallback task
-                                    return Task::perform(
-                                        async move {
-                                            let temp_pkg = uad_core::sync::CorePackage {
-                                                name: pkg_name.clone(),
-                                                description: String::new(),
-                                                removal: Removal::All,
-                                                state: PackageState::Disabled,
-                                                list: UadList::Unlisted,
-                                            };
-
-                                            // get uninstall command
-                                            let uninstall_cmds =
-                                                uad_core::sync::apply_pkg_state_commands(
-                                                    &temp_pkg,
-                                                    PackageState::Uninstalled,
-                                                    user,
-                                                    &device,
-                                                );
-
-                                            if let Some(cmd) = uninstall_cmds.first() {
-                                                let _ = uad_core::sync::run_adb_shell_action(
-                                                    &device.adb_id,
-                                                    cmd,
-                                                );
-                                            }
-
-                                            // reinstall/enable
-                                            let temp_pkg_uninstalled =
-                                                uad_core::sync::CorePackage {
-                                                    name: pkg_name.clone(),
-                                                    description: String::new(),
-                                                    removal: Removal::All,
-                                                    state: PackageState::Uninstalled,
-                                                    list: UadList::Unlisted,
-                                                };
-
-                                            let enable_cmds =
-                                                uad_core::sync::apply_pkg_state_commands(
-                                                    &temp_pkg_uninstalled,
-                                                    PackageState::Enabled,
-                                                    user,
-                                                    &device,
-                                                );
-
-                                            // lets enable the new package
-                                            if let Some(cmd) = enable_cmds.first() {
-                                                let _ = uad_core::sync::run_adb_shell_action(
-                                                    &device.adb_id,
-                                                    cmd,
-                                                );
-                                            }
-
-                                            let actual_state = match device
-                                                .package_user_id(user.id)
-                                                .and_then(|id| {
-                                                    query_package_state(
-                                                        &device.adb_id,
-                                                        &pkg_name,
-                                                        id,
-                                                    )
-                                                }) {
-                                                Ok(state) => {
-                                                    state.unwrap_or(PackageState::Uninstalled)
-                                                }
-                                                Err(error) => {
-                                                    return verification_error(
-                                                        i_user,
-                                                        index,
-                                                        current_state,
-                                                        &pkg_name,
-                                                        &error,
-                                                    );
-                                                }
-                                            };
-                                            VerifyAndFallbackResult {
-                                                i_user,
-                                                index,
-                                                new_state: actual_state,
-                                                notification: Some(format!(
-                                                    "Attempted recovery for {pkg_name}"
-                                                )),
-                                                error_modal: None,
-                                            }
-                                        },
-                                        Message::VerifyAndFallbackFinished,
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Fallthrough: default error handling if parsing failed or unrelated error
-                self.error_modal = Some(err);
+            Err(error) => {
+                self.error_modal = Some(error.to_string());
                 Task::none()
             }
         }
@@ -1641,7 +1508,7 @@ fn plan_pkg_action(
     device: &Phone,
     settings: &DeviceSettings,
     selection: (usize, usize),
-) -> Vec<(User, PackageInfo, Vec<String>)> {
+) -> Result<Vec<(User, PackageInfo, Vec<String>)>, String> {
     let pkg = &packages[selection.0][selection.1];
     let wanted_state = pkg.state.opposite(settings.disable_mode);
 
@@ -1664,10 +1531,10 @@ fn plan_pkg_action(
             // Will be filled asynchronously before running the adb action
             before_cross_user_states: vec![],
         };
-        let actions = apply_pkg_state_commands(&u_pkg.into(), wanted_state, *u, device);
+        let actions = apply_pkg_state_commands(&u_pkg.into(), wanted_state, *u, device)?;
         plan.push((*u, p_info, actions));
     }
-    plan
+    Ok(plan)
 }
 
 fn build_action_pkg_commands(
@@ -1677,7 +1544,10 @@ fn build_action_pkg_commands(
     selection: (usize, usize),
 ) -> Vec<Task<Message>> {
     let mut commands = vec![];
-    let plan = plan_pkg_action(packages, device, settings, selection);
+    let plan = match plan_pkg_action(packages, device, settings, selection) {
+        Ok(plan) => plan,
+        Err(error) => return vec![Task::done(Message::VerifyAndFallback(Err(error.into())))],
+    };
     for (u, p_info, actions) in plan {
         for (j, action) in actions.into_iter().enumerate() {
             let p_info = p_info.clone();
@@ -1872,6 +1742,7 @@ mod tests {
         };
         let plan = plan_pkg_action(&view.phone_packages, &phone, &settings, (0, 0));
         let actions: Vec<_> = plan
+            .unwrap()
             .into_iter()
             .map(|(user, info, commands)| (user.id, info.wanted_state, commands))
             .collect();
