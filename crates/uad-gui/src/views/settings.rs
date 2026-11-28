@@ -237,7 +237,7 @@ impl Settings {
                     let p_info = PackageInfo {
                         i_user: p.user.index,
                         index: p.index,
-                        removal: "RESTORE".to_string(),
+                        name: p.name.clone(),
                         ..PackageInfo::default()
                     };
                     for command in p.commands.clone() {
