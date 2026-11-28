@@ -49,7 +49,6 @@ pub enum LoadingState {
     WaitingForActions,
     UpdatingUad,
     Ready,
-    RestoringDevice(String),
     FailedToUpdate,
 }
 
@@ -96,7 +95,6 @@ pub enum Message {
     LoadPhonePackages(u64, (PackageHashMap, UadListState)),
     /// Packages of the device with the given serial
     ApplyFilters(u64, String, Vec<Result<Vec<PackageRow>, String>>),
-    RestoringDevice(Result<PackageInfo, uad_core::sync::AdbError>),
     DismissFallbackNotifications,
     VerifyAndFallbackFinished(VerifyAndFallbackResult),
     SearchInputChanged(String),
@@ -157,13 +155,8 @@ impl List {
     ) -> Task<Message> {
         match message {
             Message::ModalValidate | Message::List(_, RowMessage::ActionPressed)
-                if !self.actions_enabled(selected_device) =>
+                if !self.actions_enabled(selected_device, settings) =>
             {
-                Task::none()
-            }
-            Message::RestoringDevice(result) => {
-                let name = result.map_or_else(|error| error.to_string(), |info| info.name);
-                self.loading_state = LoadingState::RestoringDevice(name);
                 Task::none()
             }
             Message::ModalHide => self.on_modal_hide(),
@@ -308,6 +301,15 @@ impl List {
         settings: &Settings,
         selected_device: &Phone,
     ) -> Element<'_, Message, Theme, Renderer> {
+        // The packages of a device being restored are hidden: no action can be started.
+        if let Some(package) = settings.restoring(selected_device) {
+            let progress = if package.is_empty() {
+                "Restoring device...".to_string()
+            } else {
+                format!("Restoring device: {package}")
+            };
+            return waiting_view(&progress, None, style::Text::Default);
+        }
         match &self.loading_state {
             LoadingState::DownloadingList => waiting_view(
                 &format!("Downloading latest {NAME} lists from GitHub. Please wait..."),
@@ -350,11 +352,6 @@ impl List {
                 }
                 None => self.ready_view(settings, selected_device),
             },
-            LoadingState::RestoringDevice(device) => waiting_view(
-                &format!("Restoring device: {device}"),
-                None,
-                style::Text::Default,
-            ),
             LoadingState::FailedToUpdate => waiting_view(
                 "Failed to download update",
                 Some(button("Go back").on_press(Message::LoadUadList(false))),
@@ -447,7 +444,7 @@ impl List {
         settings: &Settings,
         selected_device: &Phone,
     ) -> Element<'_, Message, Theme, Renderer> {
-        let actions_enabled = self.actions_enabled(selected_device);
+        let actions_enabled = self.actions_enabled(selected_device, settings);
         let selectable = self.selected_user.is_some_and(|u| !u.protected);
         let packages = self
             .filtered_packages
@@ -701,7 +698,7 @@ impl List {
             button(text("Cancel")).on_press(Message::ModalHide),
             Space::new().width(Length::Fill),
             button(text("Apply")).on_press_maybe(
-                (self.actions_enabled(device) && packages.iter().any(eligible))
+                (self.actions_enabled(device, settings) && packages.iter().any(eligible))
                     .then_some(Message::ModalValidate)
             ),
         ]
@@ -1062,10 +1059,19 @@ impl List {
             && !self.pending_actions.contains_key(&phone.adb_id)
     }
 
-    fn actions_enabled(&self, phone: &Phone) -> bool {
-        self.selected_user.is_some_and(|u| !u.protected) && self.inventory_current(phone)
+    fn actions_enabled(&self, phone: &Phone, settings: &Settings) -> bool {
+        self.selected_user.is_some_and(|u| !u.protected)
+            && self.inventory_current(phone)
+            && settings.restoring(phone).is_none()
+            && !settings.backing_up(phone)
     }
 
+    pub(crate) fn invalidate_inventory(&mut self, phone: &Phone) -> Task<Message> {
+        self.reread_packages = true;
+        self.refresh_if_needed(phone)
+    }
+
+    /// Re-read stale rows once the phone's last pending action is done.
     fn refresh_if_needed(&mut self, phone: &Phone) -> Task<Message> {
         if self.reread_packages
             && (self.inventory_ready(phone)
