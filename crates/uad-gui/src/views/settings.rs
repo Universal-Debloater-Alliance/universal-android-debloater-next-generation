@@ -2,24 +2,26 @@ use crate::helpers::{button_primary, open_folder};
 use crate::theme::Theme;
 use crate::theme::string_to_theme;
 use crate::{
-    style,
-    views::list::{List as AppsView, PackageInfo},
-    widgets::modal::Modal,
-    widgets::navigation_menu::ICONS,
-    widgets::package_row::PackageRow,
-    widgets::text,
+    style, views::list::List as AppsView, widgets::modal::Modal, widgets::navigation_menu::ICONS,
+    widgets::package_row::PackageRow, widgets::text,
 };
 use iced::widget::{Space, button, checkbox, column, container, pick_list, radio, row, scrollable};
 use iced::{Alignment, Element, Length, Renderer, Task, alignment};
 use log::{debug, error, info};
-use std::path::PathBuf;
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
 use uad_core::{
     config::{BackupSettings, Config, DeviceSettings, GeneralSettings},
-    save::{backup_device, device_backup_dir, list_available_backups, restore_backup},
-    sync::{
-        AdbError, CorePackage, Phone, User, get_android_sdk, run_adb_shell_action,
-        supports_disabling, supports_multi_user,
+    save::{
+        PhoneBackup, RestoreResult, backup_device_and_refresh_users, device_backup_dir,
+        list_available_backups,
     },
+    sync::{
+        CorePackage, Phone, User, run_adb_shell_action, supports_disabling, supports_multi_user,
+    },
+    uad_lists::{PackageHashMap, PackageState},
     utils::{DisplayablePath, Error, export_packages, open_url},
 };
 
@@ -28,12 +30,42 @@ pub enum PopUpModal {
     ExportUninstalled(PathBuf),
 }
 
-#[derive(Default, Debug, Clone)]
+#[derive(Debug, Clone)]
+struct RestoreBatch {
+    serial: String,
+    remaining: usize,
+    skipped: usize,
+    /// Name of the package restored last
+    restored: String,
+    failures: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
 pub struct Settings {
     pub general: GeneralSettings,
     pub device: DeviceSettings,
+    active_restore: Option<RestoreBatch>,
+    backups_in_progress: HashSet<String>,
+    restore_reports: HashMap<String, String>,
+    backup_errors: HashMap<String, String>,
     is_loading: bool,
     modal: Option<PopUpModal>,
+}
+
+impl Default for Settings {
+    /// Default settings, without reading the configuration file.
+    fn default() -> Self {
+        Self {
+            general: GeneralSettings::default(),
+            device: DeviceSettings::default(),
+            active_restore: None,
+            backups_in_progress: HashSet::new(),
+            restore_reports: HashMap::new(),
+            backup_errors: HashMap::new(),
+            is_loading: false,
+            modal: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -47,8 +79,10 @@ pub enum Message {
     BackupSelected(DisplayablePath),
     BackupDevice,
     RestoreDevice,
-    RestoringDevice(Result<PackageInfo, AdbError>),
-    DeviceBackedUp(String, Result<PathBuf, String>),
+    /// Name of the restored package, or why it failed
+    RestorePackageFinished(Result<String, String>),
+    RestorePlanned(Phone, Result<RestoreResult, String>),
+    DeviceBackedUp(u64, Phone, Result<PathBuf, String>),
     ChooseBackUpFolder,
     FolderChosen(Result<PathBuf, Error>),
     ExportPackages,
@@ -65,15 +99,7 @@ impl Settings {
         }
     }
 
-    pub fn update(
-        &mut self,
-        phone: &Phone,
-        apps: &AppsView,
-        nb_running_async_adb_commands: &mut u32,
-        msg: Message,
-        selected_user: Option<User>,
-    ) -> Task<Message> {
-        let packages = &apps.phone_packages;
+    pub fn update(&mut self, phone: &Phone, apps: &AppsView, msg: Message) -> Task<Message> {
         match msg {
             Message::ModalHide => self.handle_modal_hide(),
             Message::ExpertMode(toggled) => self.handle_expert_mode(phone, toggled),
@@ -84,18 +110,20 @@ impl Settings {
             Message::LoadDeviceSettings => self.handle_load_device_settings(phone),
             Message::BackupSelected(d_path) => self.handle_backup_selected(d_path),
             Message::BackupDevice | Message::RestoreDevice | Message::ExportPackages
-                if !apps.inventory_current(phone) =>
+                if !apps.inventory_current(phone) || self.restoring(phone).is_some() =>
             {
                 Task::none()
             }
-            Message::BackupDevice => self.handle_backup_device(phone, apps),
-            Message::DeviceBackedUp(serial, result) => {
-                self.handle_device_backed_up(phone, &serial, result)
+            Message::BackupDevice | Message::RestoreDevice if self.backing_up(phone) => {
+                Task::none()
             }
-            Message::RestoreDevice => {
-                self.handle_restore_device(phone, packages, nb_running_async_adb_commands)
+            Message::BackupDevice => {
+                self.handle_backup_device(phone, &apps.uad_lists, apps.load_id)
             }
-            Message::RestoringDevice(_) => Task::none(),
+            Message::RestoreDevice if self.active_restore.is_some() => Task::none(),
+            Message::RestoreDevice => self.handle_restore_device(phone),
+            Message::RestorePlanned(origin, plan) => self.handle_restore_plan(&origin, plan),
+            Message::DeviceBackedUp(..) | Message::RestorePackageFinished(_) => Task::none(),
             Message::FolderChosen(result) => self.handle_folder_chosen(phone, result),
             Message::ChooseBackUpFolder => self.handle_choose_backup_folder(),
             Message::ExportPackages => {
@@ -104,7 +132,7 @@ impl Settings {
                     return self
                         .handle_packages_exported(Err(format!("Could not read {user}: {error}")));
                 }
-                self.handle_export_packages(selected_user, packages)
+                self.handle_export_packages(apps.selected_user, &apps.phone_packages)
             }
             Message::PackagesExported(result) => self.handle_packages_exported(result),
         }
@@ -155,26 +183,28 @@ impl Settings {
     }
 
     fn handle_load_device_settings(&mut self, phone: &Phone) -> Task<Message> {
-        self.load_device_settings(phone);
+        self.load_device_settings(phone, &Config::load_configuration_file());
         Task::none()
     }
 
-    fn load_device_settings(&mut self, phone: &Phone) {
+    fn load_device_settings(&mut self, phone: &Phone, config: &Config) {
         let backups = list_available_backups(&device_backup_dir(
             &self.general.backup_folder,
             &phone.adb_id,
         ));
+        // The status of a running restore stays. A report waiting to be seen is shown once.
+        let backup_state = if self.restoring(phone).is_some() {
+            self.restore_reports.get(&phone.adb_id).cloned()
+        } else {
+            self.restore_reports.remove(&phone.adb_id)
+        };
         let backup = BackupSettings {
             backups: backups.clone(),
             selected: backups.first().cloned(),
-            backup_state: String::default(),
+            backup_state: backup_state.unwrap_or_default(),
         };
 
-        match Config::load_configuration_file()
-            .devices
-            .iter()
-            .find(|d| d.device_id == phone.adb_id)
-        {
+        match config.devices.iter().find(|d| d.device_id == phone.adb_id) {
             Some(device) => {
                 self.device.clone_from(device);
                 self.device.backup = backup;
@@ -196,103 +226,227 @@ impl Settings {
         Task::none()
     }
 
-    fn handle_backup_device(&self, phone: &Phone, apps: &AppsView) -> Task<Message> {
-        let phone = phone.clone();
-        let definitions = apps.uad_lists.clone();
-        let dir = self.general.backup_folder.clone();
+    pub(crate) fn backing_up(&self, phone: &Phone) -> bool {
+        self.backups_in_progress.contains(&phone.adb_id)
+    }
+
+    fn handle_backup_device(
+        &mut self,
+        phone: &Phone,
+        definitions: &PackageHashMap,
+        load_id: u64,
+    ) -> Task<Message> {
+        self.backups_in_progress.insert(phone.adb_id.clone());
+        let mut phone = phone.clone();
+        let definitions = definitions.clone();
+        let backup_dir = self.general.backup_folder.clone();
         Task::future(async move {
-            let result = backup_device(&dir, &phone, &definitions);
-            Message::DeviceBackedUp(phone.adb_id, result)
+            let result = backup_device_and_refresh_users(&backup_dir, &mut phone, &definitions);
+            Message::DeviceBackedUp(load_id, phone, result)
         })
     }
 
-    fn handle_device_backed_up(
+    pub(crate) fn finish_backup(
         &mut self,
-        phone: &Phone,
         serial: &str,
+        phone: &Phone,
         result: Result<PathBuf, String>,
-    ) -> Task<Message> {
+    ) {
+        self.backups_in_progress.remove(serial);
         match result {
-            Ok(path) if phone.adb_id == serial => {
-                let files =
-                    list_available_backups(&device_backup_dir(&self.general.backup_folder, serial));
-                let written = DisplayablePath { path };
-                if files.contains(&written) {
-                    self.device.backup.selected = Some(written);
+            Ok(path) => {
+                info!("[BACKUP] Backup successfully created for {serial}");
+                self.backup_errors.remove(serial);
+                if phone.adb_id != serial {
+                    return;
                 }
-                self.device.backup.backups = files;
+                self.device.backup.backups = list_available_backups(&device_backup_dir(
+                    &self.general.backup_folder,
+                    &phone.adb_id,
+                ));
+                let backup = &mut self.device.backup;
+                let written = DisplayablePath { path };
+                if backup.backups.contains(&written) {
+                    backup.selected = Some(written);
+                } else if !backup
+                    .selected
+                    .as_ref()
+                    .is_some_and(|file| backup.backups.contains(file))
+                {
+                    backup.selected = backup.backups.first().cloned();
+                }
             }
-            Ok(_) => (),
-            Err(error) => error!("[BACKUP FAILED] Backup creation failed for {serial}: {error}"),
+            Err(err) => {
+                error!("[BACKUP FAILED] Backup creation failed for {serial}: {err:?}");
+                self.backup_errors.insert(serial.to_owned(), err);
+            }
         }
-        Task::none()
     }
 
-    fn handle_restore_device(
+    fn handle_restore_device(&mut self, phone: &Phone) -> Task<Message> {
+        let Some(file) = &self.device.backup.selected else {
+            self.set_restore_report(&phone.adb_id, "No backup selected".into());
+            return Task::none();
+        };
+        let backup = match PhoneBackup::read(file) {
+            Ok(backup) => backup,
+            Err(error) => {
+                error!("[RESTORE] {file} - {error}");
+                self.set_restore_report(&phone.adb_id, error);
+                return Task::none();
+            }
+        };
+        info!("[RESTORE] Restoring backup {file} on {}", phone.adb_id);
+        let phone = phone.clone();
+        self.active_restore = Some(RestoreBatch {
+            serial: phone.adb_id.clone(),
+            remaining: 0,
+            skipped: 0,
+            restored: String::new(),
+            failures: Vec::new(),
+        });
+        self.set_restore_report(
+            &phone.adb_id,
+            "Restoring: checking current package states…".into(),
+        );
+        Task::future(async move {
+            let plan = backup.plan_device_restore(&phone);
+            Message::RestorePlanned(phone, plan)
+        })
+    }
+
+    fn handle_restore_plan(
         &mut self,
         phone: &Phone,
-        packages: &[Vec<PackageRow>],
-        nb_running_async_adb_commands: &mut u32,
+        plan: Result<RestoreResult, String>,
     ) -> Task<Message> {
-        let core_packages: Vec<Vec<_>> = packages
-            .iter()
-            .map(|user_packages| user_packages.iter().map(CorePackage::from).collect())
-            .collect();
-        match restore_backup(phone, &core_packages, &self.device) {
+        let Some(batch) = self.active_restore.as_mut() else {
+            return Task::none();
+        };
+        if batch.serial != phone.adb_id || batch.remaining != 0 {
+            return Task::none();
+        }
+        match plan {
             Ok(restore_result) => {
                 let mut commands = vec![];
-                *nb_running_async_adb_commands = 0;
-                for p in &restore_result.packages {
-                    let p_info = PackageInfo {
-                        i_user: p.user.index,
-                        index: p.index,
-                        name: p.name.clone(),
-                        ..PackageInfo::default()
-                    };
-                    for command in p.commands.clone() {
-                        *nb_running_async_adb_commands += 1;
-                        let p_info_clone = p_info.clone();
-                        let phone_id = phone.adb_id.clone();
-                        commands.push(Task::perform(
-                            async move {
-                                run_adb_shell_action(phone_id, command.as_str())
-                                    .map(|_| p_info_clone)
-                            },
-                            Message::RestoringDevice,
-                        ));
-                    }
+                for package in restore_result.packages {
+                    let name = package.name;
+                    let reinstalled = package.state == PackageState::Uninstalled
+                        && package.target == PackageState::Enabled;
+                    let user = package.user;
+                    let phone = phone.clone();
+                    commands.push(Task::perform(
+                        async move {
+                            for command in package.commands {
+                                if let Err(error) = run_adb_shell_action(&phone.adb_id, &command) {
+                                    return Err(format!("{name} ({user}): {error}"));
+                                }
+                            }
+                            let actual = phone
+                                .finish_package_action(user, &name, reinstalled)
+                                .map_err(|error| format!("{name} ({user}): {error}"))?
+                                .unwrap_or(PackageState::Uninstalled);
+                            if actual != package.target {
+                                return Err(format!(
+                                    "{name} ({user}): expected {}, found {actual}",
+                                    package.target
+                                ));
+                            }
+                            Ok(name)
+                        },
+                        Message::RestorePackageFinished,
+                    ));
                 }
-                if restore_result.skipped_count > 0 {
-                    self.device.backup.backup_state = format!(
-                        "Restore completed with {} packages skipped (not found on device)",
-                        restore_result.skipped_count
-                    );
-                } else if restore_result.packages.is_empty() {
-                    if get_android_sdk(&phone.adb_id) == 0 {
-                        self.device.backup.backup_state = "Device is not connected".to_string();
+                let skipped = restore_result.skipped_count;
+                batch.remaining = commands.len();
+                batch.skipped = skipped;
+                let status = if commands.is_empty() {
+                    self.active_restore = None;
+                    if skipped > 0 {
+                        format!(
+                            "Nothing was restored: {skipped} packages skipped (not found, or cannot be put in their saved state)"
+                        )
                     } else {
-                        self.device.backup.backup_state =
-                            "Device state is already restored".to_string();
+                        "Device state is already restored".to_owned()
                     }
                 } else {
-                    self.device.backup.backup_state = "Restore completed successfully".to_string();
-                }
-                info!(
-                    "[RESTORE] Restoring backup {}",
-                    self.device.backup.selected.as_ref().unwrap()
-                );
+                    format!("Restoring {} package entries…", commands.len())
+                };
+                self.set_restore_report(&phone.adb_id, status);
                 Task::batch(commands)
             }
-            Err(e) => {
-                self.device.backup.backup_state.clone_from(&e);
-                if let Some(backup) = &self.device.backup.selected {
-                    error!("{backup} - {e}");
-                } else {
-                    error!("{e}");
-                }
+            Err(error) => {
+                self.active_restore = None;
+                error!("[RESTORE] {}: {error}", phone.adb_id);
+                self.set_restore_report(&phone.adb_id, error);
                 Task::none()
             }
         }
+    }
+
+    fn set_restore_report(&mut self, serial: &str, report: String) {
+        if self.device.device_id == serial {
+            self.device.backup.backup_state.clone_from(&report);
+        }
+        self.restore_reports.insert(serial.to_owned(), report);
+    }
+
+    /// Name of the package restored last, while a restore is running on this phone.
+    pub(crate) fn restoring(&self, phone: &Phone) -> Option<&str> {
+        self.active_restore
+            .as_ref()
+            .filter(|restore| restore.serial == phone.adb_id)
+            .map(|restore| restore.restored.as_str())
+    }
+
+    /// Return true when the displayed phone needs a fresh inventory.
+    pub(crate) fn finish_restore_package(&mut self, result: &Result<String, String>) -> bool {
+        let Some(active) = self.active_restore.as_mut() else {
+            return false;
+        };
+        if active.remaining == 0 {
+            return false;
+        }
+        match result {
+            Ok(name) => active.restored.clone_from(name),
+            Err(error) => active.failures.push(error.clone()),
+        }
+        active.remaining -= 1;
+        if active.remaining > 0 {
+            return false;
+        }
+
+        let batch = self.active_restore.take().expect("active restore");
+        let mut report = if batch.failures.is_empty() {
+            "Restore completed successfully".to_string()
+        } else {
+            // The report only has room for a few, the log gets them all.
+            for line in &batch.failures {
+                error!("[RESTORE] {line}");
+            }
+            let shown = batch.failures.len().min(3);
+            let mut report = format!(
+                "Restore finished with errors:\n{}",
+                batch.failures[..shown].join("\n")
+            );
+            if shown < batch.failures.len() {
+                report = format!(
+                    "{report}\n… and {} more, see the log.",
+                    batch.failures.len() - shown
+                );
+            }
+            report
+        };
+        if batch.skipped > 0 {
+            report = format!(
+                "{report}\nSkipped {} packages (not found, or cannot be put in their saved state).",
+                batch.skipped
+            );
+        }
+        // Also kept for the next reload of its device: it may not have been seen yet.
+        let displayed = self.device.device_id == batch.serial;
+        self.set_restore_report(&batch.serial, report);
+        displayed
     }
 
     fn handle_folder_chosen(
@@ -306,7 +460,7 @@ impl Settings {
             self.general.backup_folder = path;
             let mut config = Config::load_configuration_file();
             config.save_device_settings(self.device.clone(), self.general.clone());
-            self.load_device_settings(phone);
+            self.load_device_settings(phone, &config);
         }
         Task::none()
     }
@@ -577,15 +731,16 @@ impl Settings {
         )
         .padding(6);
 
-        let ready = apps_view.inventory_current(phone);
+        let ready = apps_view.inventory_current(phone) && self.restoring(phone).is_none();
+        let can_backup = ready && !self.backing_up(phone);
         let backup_btn = button_primary(text("Backup").align_x(alignment::Horizontal::Center))
-            .on_press_maybe(ready.then_some(Message::BackupDevice))
+            .on_press_maybe(can_backup.then_some(Message::BackupDevice))
             .width(77);
 
         let restore_btn = button(text("Restore").align_x(alignment::Horizontal::Center))
             .padding([5, 10])
             .on_press_maybe(
-                (ready && self.device.backup.selected.is_some()).then_some(Message::RestoreDevice),
+                (can_backup && self.active_restore.is_none()).then_some(Message::RestoreDevice),
             )
             .width(77);
 
@@ -609,19 +764,27 @@ impl Settings {
             backup_btn,
             "Backup the current state of the phone",
             Space::new().width(Length::Fill).height(Length::Shrink),
+            text(
+                self.backup_errors
+                    .get(&phone.adb_id)
+                    .cloned()
+                    .unwrap_or_default()
+            )
+            .style(style::Text::Danger),
             locate_backup_btn,
         ]
         .spacing(10)
         .align_y(Alignment::Center);
 
+        let report = text(self.device.backup.backup_state.clone()).style(style::Text::Danger);
         let restore_row = if self.device.backup.backups.is_empty() {
-            row![]
+            row![].extend((!self.device.backup.backup_state.is_empty()).then_some(report.into()))
         } else {
             row![
                 restore_btn,
                 "Restore the state of the device",
                 Space::new().width(Length::Fill).height(Length::Shrink),
-                text(self.device.backup.backup_state.clone()).style(style::Text::Danger),
+                report,
                 backup_pick_list,
             ]
             .spacing(10)
@@ -632,10 +795,13 @@ impl Settings {
             export_btn,
             "Export uninstalled packages with their description",
             Space::new().width(Length::Fill).height(Length::Shrink),
-            text(format!(
-                "Selected: user {}",
-                apps_view.selected_user.unwrap_or_default().id
-            )),
+            text(if let Some(error) = &phone.user_list_error {
+                error.clone()
+            } else if let Some(user) = apps_view.selected_user {
+                format!("Selected: {user}")
+            } else {
+                String::new()
+            }),
         ]
         .spacing(10)
         .align_y(Alignment::Center);
@@ -693,5 +859,156 @@ impl Settings {
         Modal::new(padded_content, ctn)
             .on_blur(Message::ModalHide)
             .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn phone(serial: &str) -> Phone {
+        Phone {
+            adb_id: serial.to_string(),
+            ..Phone::default()
+        }
+    }
+
+    fn start_restore(settings: &mut Settings, serial: &str, packages: usize) {
+        settings.active_restore = Some(RestoreBatch {
+            serial: serial.to_string(),
+            remaining: packages,
+            skipped: 0,
+            restored: String::new(),
+            failures: Vec::new(),
+        });
+    }
+
+    fn restore_with_five_failures(settings: &mut Settings, serial: &str) {
+        start_restore(settings, serial, 5);
+        for i in 0..5 {
+            settings.finish_restore_package(&Err(format!("failure {i}")));
+        }
+    }
+
+    #[test]
+    fn restore_is_in_progress_for_its_phone_until_the_last_package() {
+        let mut settings = Settings::default();
+        start_restore(&mut settings, "A", 2);
+        assert_eq!(settings.restoring(&phone("A")), Some(""));
+        assert_eq!(settings.restoring(&phone("B")), None);
+
+        assert!(!settings.finish_restore_package(&Ok("com.example.a".to_string())));
+        assert_eq!(settings.restoring(&phone("A")), Some("com.example.a"));
+        settings.finish_restore_package(&Err("failure".to_string()));
+        assert_eq!(settings.restoring(&phone("A")), None);
+    }
+
+    #[test]
+    fn restore_report_is_short_and_kept_for_one_reload() {
+        const REPORT: &str = "Restore finished with errors:\n\
+            failure 0\nfailure 1\nfailure 2\n… and 2 more, see the log.";
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::default();
+        let mut settings = Settings::default();
+        settings.general.backup_folder = dir.path().to_path_buf();
+
+        // The device can be refreshed, or reconnect after a reboot,
+        // before the report has been seen.
+        settings.load_device_settings(&phone("A"), &config);
+        restore_with_five_failures(&mut settings, "A");
+        assert_eq!(settings.device.backup.backup_state, REPORT);
+        settings.load_device_settings(&phone("A"), &config);
+        assert_eq!(settings.device.backup.backup_state, REPORT);
+        settings.load_device_settings(&phone("A"), &config);
+        assert_eq!(settings.device.backup.backup_state, "");
+
+        // Finished while another device is displayed.
+        restore_with_five_failures(&mut settings, "B");
+        assert_eq!(settings.device.backup.backup_state, "");
+        settings.load_device_settings(&phone("B"), &config);
+        assert_eq!(settings.device.backup.backup_state, REPORT);
+        settings.load_device_settings(&phone("B"), &config);
+        assert_eq!(settings.device.backup.backup_state, "");
+    }
+
+    #[test]
+    fn a_restore_that_cannot_start_replaces_the_previous_report() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::default();
+        let mut settings = Settings::default();
+        settings.general.backup_folder = dir.path().to_path_buf();
+        settings.load_device_settings(&phone("A"), &config);
+        restore_with_five_failures(&mut settings, "A");
+
+        settings.device.backup.selected = Some(DisplayablePath {
+            path: dir.path().join("missing.json"),
+        });
+        let _ = settings.handle_restore_device(&phone("A"));
+        let error = settings.device.backup.backup_state.clone();
+        assert!(!error.starts_with("Restore finished"));
+        settings.load_device_settings(&phone("A"), &config);
+        assert_eq!(settings.device.backup.backup_state, error);
+    }
+
+    #[test]
+    fn a_late_backup_keeps_the_other_phones_selection_and_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = phone("B");
+        let backups = device_backup_dir(dir.path(), &b.adb_id);
+        std::fs::create_dir(&backups).unwrap();
+        for name in ["monday.json", "friday.json"] {
+            std::fs::write(backups.join(name), "{}").unwrap();
+        }
+
+        let mut settings = Settings::default();
+        settings.general.backup_folder = dir.path().to_path_buf();
+        settings.load_device_settings(&b, &Config::default());
+        let chosen = settings.device.backup.backups[1].clone();
+        let _ = settings.handle_backup_selected(chosen.clone());
+        settings
+            .backup_errors
+            .insert("B".into(), "B's previous error".into());
+
+        for result in [Ok(backups.join("from-A.json")), Err("A is offline".into())] {
+            settings.finish_backup("A", &b, result);
+            assert_eq!(settings.device.backup.selected.as_ref(), Some(&chosen));
+            assert_eq!(settings.backup_errors["B"], "B's previous error");
+        }
+        settings.load_device_settings(&phone("A"), &Config::default());
+        assert_eq!(settings.backup_errors["A"], "A is offline");
+    }
+
+    #[test]
+    fn a_backup_from_another_folder_keeps_the_current_folders_selection() {
+        let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+        let mut settings = Settings::default();
+        let file = |i: usize| device_backup_dir(dirs[i].path(), "A").join("same.json");
+        for i in [0, 1] {
+            std::fs::create_dir(file(i).parent().unwrap()).unwrap();
+            std::fs::write(file(i), "{}").unwrap();
+        }
+        settings.general.backup_folder = dirs[1].path().into();
+        settings.load_device_settings(&phone("A"), &Config::default());
+        settings.finish_backup("A", &phone("A"), Ok(file(0)));
+        assert_eq!(settings.device.backup.selected.unwrap().path, file(1));
+    }
+
+    #[test]
+    fn a_failed_backup_is_shown_until_the_next_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = Settings::default();
+        settings.general.backup_folder = dir.path().to_path_buf();
+        let error = "The packages of user 10 could not be read".to_string();
+        settings.finish_backup("A", &phone("A"), Err(error.clone()));
+        assert_eq!(settings.backup_errors["A"], error);
+        let written = device_backup_dir(dir.path(), "A").join("new.json");
+        std::fs::create_dir(written.parent().unwrap()).unwrap();
+        std::fs::write(&written, "{}").unwrap();
+        settings.finish_backup("A", &phone("A"), Ok(written.clone()));
+        assert_eq!(
+            settings.device.backup.selected.as_ref().unwrap().path,
+            written
+        );
+        assert!(!settings.backup_errors.contains_key("A"));
     }
 }
