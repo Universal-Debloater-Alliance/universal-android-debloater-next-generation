@@ -2,11 +2,12 @@ use rustyline::DefaultEditor;
 use rustyline::error::ReadlineError;
 use std::collections::HashMap;
 use std::io::Write;
-use uad_core::adb::ACommand;
-use uad_core::sync::{CorePackage, Phone, User, apply_pkg_state_commands, get_package_state};
+use uad_core::sync::{CorePackage, Phone, User, query_package_state};
 use uad_core::uad_lists::{Package, PackageState, Removal, UadList, load_debloat_lists};
 
-use crate::commands::{PackageListContext, display_package_list, execute_with_fallback};
+use crate::commands::{
+    PackageListContext, action_package_state, display_package_list, execute_with_fallback,
+};
 use crate::device::{get_target_device, get_user};
 use crate::filters::StateFilter;
 use crate::println_or_exit;
@@ -45,15 +46,13 @@ pub fn repl_mode(
     loop {
         let readline = rl.readline("uad> ");
         match readline {
-            Ok(line) => {
-                match handle_repl_line(&line, &mut rl, &target_device, user, user_id, &uad_lists) {
-                    Ok(ReplAction::Continue) => {}
-                    Ok(ReplAction::Exit) => break,
-                    Err(e) => {
-                        eprintln!("Error: {}", e);
-                    }
+            Ok(line) => match handle_repl_line(&line, &mut rl, &target_device, user, &uad_lists) {
+                Ok(ReplAction::Continue) => {}
+                Ok(ReplAction::Exit) => break,
+                Err(e) => {
+                    crate::output::print_command_error(e.as_ref());
                 }
-            }
+            },
             Err(ReadlineError::Interrupted) => {
                 println!("Interrupted (Ctrl-C). Type 'exit' to quit.");
                 continue;
@@ -86,7 +85,6 @@ fn handle_repl_line(
     rl: &mut DefaultEditor,
     device: &Phone,
     user: User,
-    user_id: Option<u16>,
     uad_lists: &HashMap<String, Package>,
 ) -> Result<ReplAction, Box<dyn std::error::Error>> {
     let line = line.trim();
@@ -108,40 +106,23 @@ fn handle_repl_line(
             return Ok(ReplAction::Exit);
         }
         "list" | "ls" => {
-            handle_list_command(&parts[1..], device, user_id, uad_lists)?;
+            handle_list_command(&parts[1..], device, user, uad_lists)?;
         }
         "info" => {
             handle_info_command(&parts[1..], device, user.id, uad_lists)?;
         }
-        "uninstall" | "rm" => {
-            handle_state_change_command(
-                &parts[1..],
-                device,
-                user,
-                PackageState::Uninstalled,
-                "Uninstalling",
-                uad_lists,
-            )?;
-        }
-        "enable" | "restore" => {
-            handle_state_change_command(
-                &parts[1..],
-                device,
-                user,
-                PackageState::Enabled,
-                "Enabling",
-                uad_lists,
-            )?;
-        }
-        "disable" => {
-            handle_state_change_command(
-                &parts[1..],
-                device,
-                user,
-                PackageState::Disabled,
-                "Disabling",
-                uad_lists,
-            )?;
+        command @ ("uninstall" | "rm" | "enable" | "restore" | "disable") => {
+            if parts.len() == 1 {
+                return Err(format!("Usage: {command} <package_name> [package_name...]").into());
+            }
+            let (target, action) = match command {
+                "uninstall" | "rm" => (PackageState::Uninstalled, "Uninstalling"),
+                "enable" | "restore" => (PackageState::Enabled, "Enabling"),
+                _ => (PackageState::Disabled, "Disabling"),
+            };
+            for name in &parts[1..] {
+                process_package_change(name, device, user, target, action, uad_lists)?;
+            }
         }
         "device" => {
             println!(
@@ -153,10 +134,11 @@ fn handle_repl_line(
             print!("\x1B[2J\x1B[1;1H");
         }
         _ => {
-            eprintln!(
+            return Err(format!(
                 "Unknown command: '{}'. Type 'help' for available commands.",
                 parts[0]
-            );
+            )
+            .into());
         }
     }
 
@@ -214,16 +196,10 @@ impl ReplListArgs {
 fn handle_list_command(
     args: &[&str],
     device: &Phone,
-    user_id: Option<u16>,
+    user: User,
     uad_lists: &HashMap<String, Package>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let parsed = ReplListArgs::parse(args)?;
-
-    let pm_flag = parsed.state_filter.and_then(StateFilter::to_pm_flag);
-    let system_packages = ACommand::new()
-        .shell(&device.adb_id)
-        .pm()
-        .list_packages_sys(pm_flag, user_id)?;
 
     let context = PackageListContext {
         state_filter: parsed.state_filter,
@@ -232,13 +208,7 @@ fn handle_list_command(
         search: parsed.search_term,
     };
 
-    let displayed_count = display_package_list(
-        &system_packages,
-        uad_lists,
-        &device.adb_id,
-        user_id,
-        &context,
-    )?;
+    let displayed_count = display_package_list(device, user, uad_lists, &context)?;
 
     if displayed_count == 0 {
         println_or_exit!("  No packages found.");
@@ -257,8 +227,7 @@ fn handle_info_command(
     uad_lists: &HashMap<String, Package>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if args.is_empty() {
-        eprintln!("Usage: info <package_name>");
-        return Ok(());
+        return Err("Usage: info <package_name>".into());
     }
 
     let package = args[0];
@@ -272,33 +241,9 @@ fn handle_info_command(
         println!("  Not found in UAD lists (unlisted package)");
     }
 
-    let state = get_package_state(&device.adb_id, package, Some(user_id))
+    let state = query_package_state(&device.adb_id, package, device.package_user_id(user_id)?)?
         .ok_or("Package not found on device")?;
     println!("  State:       {}", state);
-
-    Ok(())
-}
-
-/// Handle state change command in REPL
-fn handle_state_change_command(
-    args: &[&str],
-    device: &Phone,
-    user: User,
-    target_state: PackageState,
-    action_name: &str,
-    uad_lists: &HashMap<String, Package>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    if args.is_empty() {
-        eprintln!(
-            "Usage: {} <package_name> [package_name...]",
-            action_name.to_lowercase()
-        );
-        return Ok(());
-    }
-
-    for pkg_name in args {
-        process_package_change(pkg_name, device, user, target_state, action_name, uad_lists)?;
-    }
 
     Ok(())
 }
@@ -312,8 +257,10 @@ fn process_package_change(
     action_name: &str,
     uad_lists: &HashMap<String, Package>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let current_state = get_package_state(&device.adb_id, pkg_name, Some(user.id))
-        .ok_or("Package not found on device")?;
+    let Some(current_state) = action_package_state(device, user, pkg_name, target_state)? else {
+        println!("  → {pkg_name} is already absent, skipping");
+        return Ok(());
+    };
 
     println!("{} {} (current: {})", action_name, pkg_name, current_state);
 
@@ -337,17 +284,7 @@ fn process_package_change(
         list: pkg_info.map(|p| p.list).unwrap_or(UadList::Unlisted),
     };
 
-    let commands = apply_pkg_state_commands(&core_pkg, target_state, user, device)?;
-
-    execute_with_fallback(
-        pkg_name,
-        target_state,
-        &core_pkg,
-        user,
-        device,
-        &commands,
-        "  ",
-    )
+    execute_with_fallback(pkg_name, target_state, &core_pkg, user, device, false, "  ")
 }
 
 /// Print REPL help message

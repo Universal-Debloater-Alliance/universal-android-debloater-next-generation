@@ -101,7 +101,7 @@ enum Commands {
         dry_run: bool,
     },
 
-    /// Disable packages (keeps data but prevents execution)
+    /// Disable packages (clears their data and prevents execution)
     Disable {
         /// Package names to disable
         packages: Vec<String>,
@@ -160,7 +160,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("Error: {err}");
+            output::print_command_error(err.as_ref());
             ExitCode::FAILURE
         }
     }
