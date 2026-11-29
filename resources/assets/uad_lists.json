@@ -43413,5 +43413,29 @@
     "neededBy": [],
     "labels": [],
     "removal": "Recommended"
+  },
+  "com.huawei.featurelayer.sharedfeature.xrkit": {
+    "list": "Oem",
+    "description": "Huawei AR Engine / XR feature layer (EMUI 11 on Mate 20), includes native AR Engine libraries. Huawei marks this as a removable preinstalled APK (PARSE_IS_REMOVABLE_PREINSTALLED_APK). Only component is an empty license activity; no requested permissions and no network activity in the sampled netstats history. com.huawei.arengine.service is a separate package. Safe to remove if you do not use AR features. Same family as com.huawei.featurelayer.sharedfeature.map.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "com.huawei.frameworkhwext.honor": {
+    "list": "Oem",
+    "description": "EMUI runtime resource overlay targeting androidhwext (priority 5, ~31 KB, no dex or native libs, no permissions, no network activity). Package-name variant of com.android.frameworkhwext.honor, which is listed as Unsafe. Leave enabled unless you know what you are doing.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Unsafe"
+  },
+  "com.huawei.livewallpaper.matetwenty": {
+    "list": "Oem",
+    "description": "Mate 20 live wallpapers 'HuaShan' and 'YinHe' (HuaShanService / YinHeService), ~56 MB, mostly image assets. No requested permissions and no network activity in the sampled netstats history. Only remove if you do not use these live wallpapers. Consistent with the other com.huawei.livewallpaper.* entries.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
   }
 }
