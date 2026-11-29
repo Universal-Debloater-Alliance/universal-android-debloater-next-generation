@@ -43508,5 +43508,29 @@
     "neededBy": [],
     "labels": [],
     "removal": "Recommended"
+  },
+  "com.huawei.featurelayer.sharedfeature.xrkit": {
+    "list": "Oem",
+    "description": "Huawei AR Engine / XR feature layer (~11 MB APK under /hw_product/) with native AR Engine libraries and classes.dex (v11.0.0.305). Huawei flags it removable (PARSE_IS_REMOVABLE_PREINSTALLED_APK). Only an empty license activity, no permissions, 0 launches/usage. com.huawei.arengine.service is a separate package. Safe to remove if you do not use AR features. Same family as com.huawei.featurelayer.sharedfeature.map.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "com.huawei.frameworkhwext.honor": {
+    "list": "Oem",
+    "description": "EMUI runtime resource overlay targeting androidhwext (priority 5, ~33 KB), likely the Honor-branded skin. No code, native libs, or permissions; only 43 resource overrides: 35 EMUI accent colors (base #ff007dff -> #ff00b1ff plus gradient colors emui_center_color #ff8356e7 and emui_end_color #ffff00d0) and 8 progressbar_indeterminate_emui1..8 drawables (32 PNGs). Disabling/removing falls back to base androidhwext resources; worst case is a different accent color and default spinner, no bootloop risk. On HMA-L29 it was inactive (STATE_DISABLED) and the UI matched base accent colors. Advanced (cosmetic overlay); target androidhwext itself is the bootloop-critical package.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.huawei.livewallpaper.matetwenty": {
+    "list": "Oem",
+    "description": "Mate 20 live wallpapers 'HuaShan' (HuaShanService) and 'YinHe' (YinHeService), ~56.5 MB APK under /hw_product/ (36 KB classes.dex + mostly image assets). No runtime permissions; 0 launches/usage; active wallpaper was SystemUI's HwImageWallpaper, not this package. Only remove if you do not use these live wallpapers. Consistent with other com.huawei.livewallpaper.* entries.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
   }
 }
