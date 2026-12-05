@@ -43413,5 +43413,413 @@
     "neededBy": [],
     "labels": [],
     "removal": "Recommended"
+  },
+  "com.android.networkstack": {
+    "list": "Aosp",
+    "description": "Network Stack (AOSP Connectivity module).\nHandles DHCP, captive portal detection and network validation.\nRemoving it breaks network connectivity checks and can bootloop.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Unsafe"
+  },
+  "com.android.networkstack.tethering": {
+    "list": "Aosp",
+    "description": "Tethering module (hotspot/USB/Ethernet tethering).\nSafe to remove only if you never share the TV's connection.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Expert"
+  },
+  "com.android.networkstack.tethering.inprocess.rro": {
+    "list": "Aosp",
+    "description": "Overlay for the in-process Tethering module (config values).",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.android.networkstack.tethering.rro": {
+    "list": "Aosp",
+    "description": "Overlay for the Tethering module (config values).",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.android.tv.feedbackconsent": {
+    "list": "Aosp",
+    "description": "Android TV feedback consent (user consent for sending feedback/bug reports).",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "com.android.tv.mdnsoffloadmanager": {
+    "list": "Aosp",
+    "description": "mDNS offload manager.\nLets the Wi-Fi chip answer mDNS queries in standby; removing it may hurt Chromecast/casting discovery while the TV is asleep.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.android.tv.overlay.framework": {
+    "list": "Aosp",
+    "description": "Android TV overlay for the framework (framework-res).\nChanges many system-wide TV defaults; removal may cause odd behaviour or bootloops.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Expert"
+  },
+  "com.android.tv.overlay.lowram": {
+    "list": "Aosp",
+    "description": "Overlay with Android Go / low-RAM configuration.\nRemoving it can cause memory pressure and slowdowns.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Expert"
+  },
+  "com.android.tv.overlay.networkstack": {
+    "list": "Aosp",
+    "description": "Android TV overlay for Network Stack (config values).",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.android.tv.overlay.settingsprovider": {
+    "list": "Aosp",
+    "description": "Android TV overlay for Settings Provider (default values of system settings).",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.android.tv.overlay.wifi.resources": {
+    "list": "Aosp",
+    "description": "Android TV overlay for Wi-Fi resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.android.tv.settings.gms.resoverlay": {
+    "list": "Aosp",
+    "description": "TV Settings overlay for Google (GMS) menu entries.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.android.tv.settings.google.resoverlay": {
+    "list": "Aosp",
+    "description": "TV Settings overlay for Google TV customizations.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.android.tv.settings.mediatek.resoverlay": {
+    "list": "Oem",
+    "description": "TV Settings overlay for MediaTek-specific menu entries.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.android.tv.settings.overlay": {
+    "list": "Aosp",
+    "description": "TV Settings overlay (generic customizations).",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.android.tv.settings.vendor.resoverlay": {
+    "list": "Oem",
+    "description": "TV Settings overlay for vendor-specific menu entries.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.android.wifi.resources.rro": {
+    "list": "Aosp",
+    "description": "Overlay for Wi-Fi resources (band/country/feature config).\nRemoval may change or break Wi-Fi behaviour.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Expert"
+  },
+  "com.cltv.hybrid": {
+    "list": "Oem",
+    "description": "Live TVx (CLTV), free ad-supported streaming TV app by iWedia, tied to the Anoki ACR ecosystem.\nOn some TVs it also acts as the front end for antenna/free-to-air channels, so removing it may break antenna live TV.\nhttps://play.google.com/store/apps/details?id=com.cltv.hybrid",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.dolby.android.audio.service": {
+    "list": "Oem",
+    "description": "Dolby audio service.\nProvides Dolby audio processing/decoding; removal may disable Dolby sound modes.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.electronic.manual": {
+    "list": "Oem",
+    "description": "Electronic user manual.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "com.google.android.overlay.gtvsconfigx": {
+    "list": "Google",
+    "description": "Google TV Services config overlay.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.google.android.overlay.gtvssettingsprovider": {
+    "list": "Google",
+    "description": "Google TV Services overlay for Settings Provider (default values).",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.google.android.tv.googletvremotepairer": {
+    "list": "Google",
+    "description": "Google TV remote pairer.\nUsed to pair Bluetooth remotes; removal may stop remote pairing.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.google.android.tv.inputplayer": {
+    "list": "Google",
+    "description": "Google TV input player.\nPlays TV inputs (HDMI etc.) inside the Google TV UI; removal may break input previews/playback from the home screen.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.google.android.tv.inputplayer.overlay": {
+    "list": "Google",
+    "description": "Overlay for the Google TV input player.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.google.android.tv.settings.energymodes.resoverlay": {
+    "list": "Google",
+    "description": "TV Settings overlay for energy modes (power/eco menu entries).",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.ktc.serialport": {
+    "list": "Oem",
+    "description": "KTC serial port service (UART debug/factory control).",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.ktc.tv.factory": {
+    "list": "Oem",
+    "description": "KTC factory app.\nFactory/service menu logic; removal may break the factory menu and panel/calibration options.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.mediatek.android.leanbacklauncher.partnercustomizer": {
+    "list": "Oem",
+    "description": "MediaTek Leanback Launcher partner customizer (partner rows/apps on the home screen).",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.mediatek.android.leanbacklauncher.partnercustomizer.overlay": {
+    "list": "Oem",
+    "description": "Overlay for the MediaTek Leanback Launcher partner customizer.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.mediatek.android.tv.globalkeyoverlay": {
+    "list": "Oem",
+    "description": "Overlay for global remote key handling.\nRemoval may break some remote buttons.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.mediatek.android.tv.googletvremotepaireroverlay": {
+    "list": "Oem",
+    "description": "Overlay for the Google TV remote pairer.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.mediatek.android.tv.mdns.offload.overlay": {
+    "list": "Oem",
+    "description": "Overlay for the mDNS offload manager.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.mediatek.androidbox": {
+    "list": "Oem",
+    "description": "MediaTek AndroidBox (hosts MiracastService).\nRemoval disables Miracast screen mirroring; Google Cast is unaffected.\nAffected by CVE-2026-20516 (exported system-privileged service, local privilege escalation) on MT5867 and other MediaTek TV chipsets until patched by a firmware update.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.mediatek.autopair": {
+    "list": "Oem",
+    "description": "MediaTek AutoPair.\nAutomatic Bluetooth remote pairing.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.mediatek.tv.service": {
+    "list": "Oem",
+    "description": "MediaTek TV service.\nCore TV middleware (tuner, inputs, pipeline); removing it can break the TV or bootloop.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Unsafe"
+  },
+  "com.mediatek.tvinput": {
+    "list": "Oem",
+    "description": "MediaTek TV input service (broadcast tuner/live TV input).",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Expert"
+  },
+  "com.mediatek.tvinput.overlay": {
+    "list": "Oem",
+    "description": "Overlay for the MediaTek TV input service.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.mediatek.wwtv.mediaplayer": {
+    "list": "Oem",
+    "description": "MediaTek media player (local/USB media playback).\nCan be replaced by VLC, Kodi, etc.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.mediatek.wwtv.setup.customization": {
+    "list": "Oem",
+    "description": "MediaTek TV setup customization (vendor first-boot/setup defaults).",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.mediatek.wwtv.setupwizard": {
+    "list": "Oem",
+    "description": "MediaTek TV setup wizard.\nRemoval may break initial setup after a factory reset.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Expert"
+  },
+  "com.mediatek.wwtv.tvcenter": {
+    "list": "Oem",
+    "description": "MediaTek TV Center.\nMain TV app (live TV, channel and input handling); removal breaks core TV functions.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Expert"
+  },
+  "com.mediatek.wwtv.tvcenter.overlay": {
+    "list": "Oem",
+    "description": "Overlay for MediaTek TV Center.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.mediatek.wwtv.tvcenter.plus": {
+    "list": "Oem",
+    "description": "MediaTek TV Center Plus (extra TV Center features).",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Expert"
+  },
+  "com.mediatek.wwtv.webview": {
+    "list": "Oem",
+    "description": "MediaTek TV WebView (used by TV-integrated web features).",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.mstar.android.tv.disclaimercustomization": {
+    "list": "Oem",
+    "description": "MStar disclaimer customization (legal/disclaimer text screens).",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "com.netflix.tokenmanager": {
+    "list": "Oem",
+    "description": "Netflix token manager (partner authentication/ESN for the preinstalled Netflix app).",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "fusion.android.tv.demo": {
+    "list": "Oem",
+    "description": "Fusion TV retail demo mode.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "ktc.factorymenu.ui": {
+    "list": "Oem",
+    "description": "KTC factory menu UI.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "mediatek.factorymenu.ui": {
+    "list": "Oem",
+    "description": "MediaTek factory menu UI.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "tv.anoki.acr.anokiacroptin": {
+    "list": "Oem",
+    "description": "Anoki ACR opt-in.\nAutomatic content recognition (viewing-data tracking) consent screen.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
   }
 }
