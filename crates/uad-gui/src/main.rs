@@ -102,7 +102,7 @@ fn setup_logger() -> Result<(), fern::InitError> {
 fn attach_windows_console() {
     use win32console::console::WinConsole;
 
-    const ATTACH_PARENT_PROCESS: u32 = 0xFFFFFFFF;
+    const ATTACH_PARENT_PROCESS: u32 = 0xFFFF_FFFF;
     let _ = WinConsole::attach_console(ATTACH_PARENT_PROCESS);
 }
 
