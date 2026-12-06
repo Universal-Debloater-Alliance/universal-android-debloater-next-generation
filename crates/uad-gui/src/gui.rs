@@ -7,12 +7,14 @@ use crate::views::list::{
     List as AppsView, LoadingState as ListLoadingState, Message as AppsMessage,
 };
 use crate::views::settings::{Message as SettingsMessage, Settings as SettingsView};
+use crate::widgets::modal::Modal;
 use crate::widgets::navigation_menu::nav_menu;
+use crate::{style, widgets::text};
 use iced::font;
-use iced::widget::column;
+use iced::widget::{Space, button, column, container, row};
 #[cfg(feature = "img")]
 use iced::window::icon;
-use iced::{Alignment, Element, Length, Settings, Task, window::Settings as Window};
+use iced::{Alignment, Element, Length, Settings, Task, alignment, window::Settings as Window};
 use iced::{Subscription, event, keyboard};
 #[cfg(feature = "img")]
 use image::ImageFormat;
@@ -56,6 +58,8 @@ pub struct UadGui {
     update_state: UpdateState,
     nb_running_async_adb_commands: u32,
     adb_satisfied: bool,
+    /// Device a pending reboot confirmation was opened for
+    reboot_target: Option<Phone>,
 }
 
 #[derive(Debug, Clone)]
@@ -70,6 +74,8 @@ pub enum Message {
     SettingsAction(SettingsMessage),
     RefreshButtonPressed,
     RebootButtonPressed,
+    RebootConfirmed,
+    RebootCancelled,
     LoadDevices(Vec<Phone>),
     #[cfg(feature = "self-update")]
     NewReleaseDownloaded(Result<(PathBuf, PathBuf), ()>),
@@ -161,6 +167,7 @@ impl UadGui {
     fn update(&mut self, msg: Message) -> Task<Message> {
         match msg {
             Message::LoadDevices(devices_list) => {
+                self.reboot_target = None;
                 self.selected_device = match &self.selected_device {
                     Some(s_device) => {
                         // Try to reload last selected phone
@@ -178,7 +185,7 @@ impl UadGui {
                     self.update(Message::SettingsAction(SettingsMessage::LoadDeviceSettings));
                 }
 
-                self.update(Message::AppsAction(AppsMessage::LoadUadList(true)))
+                self.update(Message::AppsAction(AppsMessage::LoadUadList))
             }
             Message::AppsPress => {
                 self.view = View::List;
@@ -186,6 +193,7 @@ impl UadGui {
             }
             Message::AboutPressed => {
                 self.view = View::About;
+                self.apps_view.cancel_pending_row_action();
                 self.update_state.self_update = SelfUpdateState::default();
                 Task::perform(
                     async move { get_latest_release() },
@@ -194,6 +202,7 @@ impl UadGui {
             }
             Message::SettingsPressed => {
                 self.view = View::Settings;
+                self.apps_view.cancel_pending_row_action();
                 Task::none()
             }
             Message::RefreshButtonPressed => {
@@ -207,15 +216,31 @@ impl UadGui {
                 Task::perform(async { get_devices_list() }, Message::LoadDevices)
             }
             Message::RebootButtonPressed => {
-                self.apps_view = AppsView::default();
-                let serial = match &self.selected_device {
-                    Some(d) => d.adb_id.clone(),
-                    _ => String::default(),
+                self.reboot_target.clone_from(&self.selected_device);
+                Task::none()
+            }
+            Message::RebootCancelled => {
+                self.reboot_target = None;
+                Task::none()
+            }
+            Message::RebootConfirmed => {
+                // Only reboot the device the dialog named, and only while it is still selected.
+                let Some(target) = self.reboot_target.take() else {
+                    return Task::none();
                 };
+                if self
+                    .selected_device
+                    .as_ref()
+                    .is_none_or(|d| d.adb_id != target.adb_id)
+                {
+                    return Task::none();
+                }
+                self.apps_view = AppsView::default();
                 self.selected_device = None;
                 self.devices_list = vec![];
+                let serial = target.adb_id;
                 Task::perform(
-                    async { adb::ACommand::new().shell(serial).reboot() },
+                    async move { adb::ACommand::new().shell(serial).reboot() },
                     |_| Message::Nothing,
                 )
             }
@@ -279,11 +304,6 @@ impl UadGui {
                 self.about_view.update(msg.clone());
 
                 match msg {
-                    AboutMessage::UpdateUadLists => {
-                        self.update_state.uad_list = UadListState::Downloading;
-                        self.apps_view.loading_state = ListLoadingState::DownloadingList;
-                        self.update(Message::AppsAction(AppsMessage::LoadUadList(true)))
-                    }
                     AboutMessage::DoSelfUpdate => {
                         #[cfg(feature = "self-update")]
                         if let Some(release) = self.update_state.self_update.latest_release.as_ref()
@@ -304,6 +324,7 @@ impl UadGui {
                 }
             }
             Message::DeviceSelected(s_device) => {
+                self.reboot_target = None;
                 self.selected_device = Some(s_device.clone());
                 self.view = View::List;
                 info!("{:-^65}", "-");
@@ -421,15 +442,49 @@ impl UadGui {
                 .map(Message::SettingsAction),
         };
 
-        column![navigation_container, main_container]
+        let content = column![navigation_container, main_container]
             .width(Length::Fill)
-            .align_x(Alignment::Center)
-            .into()
+            .align_x(Alignment::Center);
+
+        if let Some(target) = &self.reboot_target {
+            let target = format!("{} ({})", target.model, target.adb_id);
+            return Modal::new(content, reboot_modal(&target))
+                .on_blur(Message::RebootCancelled)
+                .into();
+        }
+
+        content.into()
     }
 
     fn theme(&self) -> Theme {
         string_to_theme(&self.settings_view.general.theme)
     }
+}
+
+fn reboot_modal<'a>(target: &str) -> Element<'a, Message, Theme> {
+    let title = container(text("Reboot device?").size(24))
+        .width(Length::Fill)
+        .style(style::Container::Frame)
+        .padding([10, 0])
+        .center_x(Length::Fill);
+
+    let body = text(format!("This will immediately reboot {target}."))
+        .width(Length::Fill)
+        .align_x(alignment::Horizontal::Center);
+
+    let buttons = row![
+        button(text("Cancel")).on_press(Message::RebootCancelled),
+        Space::new().width(Length::Fill),
+        button(text("Reboot"))
+            .on_press(Message::RebootConfirmed)
+            .style(style::Button::UninstallPackage),
+    ];
+
+    container(column![title, body, buttons].spacing(15))
+        .width(450)
+        .padding(10)
+        .style(style::Container::Background)
+        .into()
 }
 
 impl UadGui {
