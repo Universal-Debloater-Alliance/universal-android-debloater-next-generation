@@ -143,12 +143,12 @@ pub fn setup_uad_dir(dir: &Path) -> PathBuf {
 
 /// Open a directory or file with the system's default file manager.
 pub fn open_url(dir: PathBuf) {
-    const OPENER: &str = match std::env::consts::OS.as_bytes() {
-        b"windows" => "explorer",
-        b"macos" => "open",
-        // "linux"
-        _ => "xdg-open",
-    };
+    #[cfg(target_os = "windows")]
+    const OPENER: &str = "explorer";
+    #[cfg(target_os = "macos")]
+    const OPENER: &str = "open";
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    const OPENER: &str = "xdg-open";
     match std::process::Command::new(OPENER).arg(dir).output() {
         Ok(o) => {
             if !o.status.success() {

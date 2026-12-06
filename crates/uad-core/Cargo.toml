@@ -26,9 +26,6 @@ csv.workspace = true
 flate2 = { workspace = true, optional = true }
 tar = { workspace = true, optional = true }
 
-[target.'cfg(target_os = "windows")'.dependencies]
-win32console.workspace = true
-
 [dev-dependencies]
 tempfile = "3"
 
