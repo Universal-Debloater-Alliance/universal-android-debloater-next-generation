@@ -22,6 +22,13 @@ fn main() -> iced::Result {
         // Force WGPU/Iced to use discrete GPU to prevent crashes on PCs with two GPUs.
         // See #848 and related pull 850.
         std::env::set_var("WGPU_POWER_PREF", "high");
+
+        // Prefer DX12 on Windows: buggy vendor Vulkan drivers (e.g. old amdvlk64.dll) segfault
+        // inside the driver, which no wgpu/iced fallback can catch. Users can still override it.
+        #[cfg(target_os = "windows")]
+        if std::env::var_os("WGPU_BACKEND").is_none() {
+            std::env::set_var("WGPU_BACKEND", "dx12");
+        }
     }
 
     setup_logger().expect("setup logging");
