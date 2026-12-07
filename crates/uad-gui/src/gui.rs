@@ -28,7 +28,7 @@ use uad_core::update::{Release, SelfUpdateState, SelfUpdateStatus, get_latest_re
 use uad_core::utils::{FULL_NAME, NAME};
 
 #[cfg(feature = "self-update")]
-use uad_core::update::{BIN_NAME, download_update_to_temp_file, remove_file};
+use uad_core::update::{BIN_NAME, download_update_to_temp_file, remove_file, rename};
 
 #[derive(Default, Debug, Clone)]
 enum View {
@@ -186,6 +186,9 @@ impl UadGui {
             }
             Message::AboutPressed => {
                 self.view = View::About;
+                if self.update_state.self_update.status == SelfUpdateStatus::Updating {
+                    return Task::none();
+                }
                 self.update_state.self_update = SelfUpdateState::default();
                 Task::perform(
                     async move { get_latest_release() },
@@ -274,13 +277,15 @@ impl UadGui {
                         self.update(Message::AppsAction(AppsMessage::LoadUadList(true)))
                     }
                     AboutMessage::DoSelfUpdate => {
+                        // A second update would replace the backup of the first one.
                         #[cfg(feature = "self-update")]
-                        if let Some(release) = self.update_state.self_update.latest_release.as_ref()
+                        if let Some(release) =
+                            self.update_state.self_update.available_release().cloned()
                         {
                             self.update_state.self_update.status = SelfUpdateStatus::Updating;
                             self.apps_view.loading_state = ListLoadingState::UpdatingUad;
                             Task::perform(
-                                download_update_to_temp_file(BIN_NAME, release.clone()),
+                                download_update_to_temp_file(BIN_NAME, release),
                                 Message::NewReleaseDownloaded,
                             )
                         } else {
@@ -327,36 +332,47 @@ impl UadGui {
                     if let Some(idx) = args.iter().position(|a| a == "--self-update-temp") {
                         args.remove(idx);
                         // Remove path passed after this arg
-                        args.remove(idx);
+                        if idx < args.len() {
+                            args.remove(idx);
+                        }
                     }
 
-                    match std::process::Command::new(relaunch_path)
+                    match std::process::Command::new(&relaunch_path)
                         .args(args)
                         .arg("--self-update-temp")
                         .arg(&cleanup_path)
                         .spawn()
                     {
                         Ok(_) => {
-                            if let Err(e) = remove_file(cleanup_path) {
+                            // Windows cannot delete the executable of a running process:
+                            // the next update replaces this backup.
+                            if !cfg!(target_os = "windows")
+                                && let Err(e) = remove_file(cleanup_path)
+                            {
                                 error!("Could not remove temp update file: {e}");
                             }
                             std::process::exit(0)
                         }
                         Err(error) => {
-                            if let Err(e) = remove_file(cleanup_path) {
-                                error!("Could not remove temp update file: {e}");
+                            if let Err(e) = rename(&cleanup_path, &relaunch_path) {
+                                error!(
+                                    "Could not restore executable: {e}. Original saved at {}",
+                                    cleanup_path.display()
+                                );
                             }
                             error!("Failed to update {NAME}: {error}");
+                            self.update_state.self_update.status = SelfUpdateStatus::Failed;
+                            return self.update(Message::AppsAction(AppsMessage::UpdateFailed));
                         }
                     }
-                } else {
-                    error!("Failed to update {NAME}!");
-                    #[expect(unused_must_use, reason = "side-effect")]
-                    {
-                        self.update(Message::AppsAction(AppsMessage::UpdateFailed));
-                        self.update_state.self_update.status = SelfUpdateStatus::Failed;
-                    }
                 }
+                error!("Failed to update {NAME}!");
+                self.update_state.self_update.status = SelfUpdateStatus::Failed;
+                self.update(Message::AppsAction(AppsMessage::UpdateFailed))
+            }
+            Message::GetLatestRelease(_)
+                if self.update_state.self_update.status == SelfUpdateStatus::Updating =>
+            {
                 Task::none()
             }
             Message::GetLatestRelease(release) => {
@@ -462,5 +478,28 @@ impl UadGui {
                 ..iced::window::Settings::default()
             })
             .run()
+    }
+}
+
+#[cfg(all(test, feature = "self-update"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_install_survives_about_and_late_release_checks() {
+        let mut gui = UadGui::default();
+        let release = Release {
+            tag_name: "v2.0.0".into(),
+            assets: vec![],
+        };
+        let check = Message::GetLatestRelease(Ok(Some(release)));
+        let install = Message::AboutAction(AboutMessage::DoSelfUpdate);
+        let _ = gui.update(check.clone());
+        assert_eq!(gui.update(install.clone()).units(), 1);
+        assert_eq!(gui.update(Message::AboutPressed).units(), 0);
+        let _ = gui.update(check);
+        assert_eq!(gui.update(install.clone()).units(), 0);
+        let _ = gui.update(Message::NewReleaseDownloaded(Err(())));
+        assert_eq!(gui.update(install).units(), 1);
     }
 }
