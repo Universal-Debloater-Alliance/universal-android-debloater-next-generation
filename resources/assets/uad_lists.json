@@ -23188,56 +23188,56 @@
     "labels": []
   },
   "com.android.systemui.overlay.fingerprint.anim.ccyh": {
-    "description": "Fingerprint animation from a lot of PNG files",
-    "removal": "Recommended",
+    "description": "Fingerprint animation Flare when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
+    "removal": "Advanced",
     "list": "Oem",
     "dependencies": [],
     "neededBy": [],
     "labels": []
   },
   "com.android.systemui.overlay.fingerprint.anim.jhsy": {
-    "description": "Fingerprint animation from a lot of PNG files",
-    "removal": "Recommended",
+    "description": "Fingerprint animation ??? when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
+    "removal": "Advanced",
     "list": "Oem",
     "dependencies": [],
     "neededBy": [],
     "labels": []
   },
   "com.android.systemui.overlay.fingerprint.anim.jslz": {
-    "description": "Fingerprint animation from a lot of PNG files",
-    "removal": "Recommended",
+    "description": "Fingerprint animation Sparks when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
+    "removal": "Advanced",
     "list": "Oem",
     "dependencies": [],
     "neededBy": [],
     "labels": []
   },
   "com.android.systemui.overlay.fingerprint.anim.lgsy": {
-    "description": "Fingerprint animation from a lot of PNG files",
-    "removal": "Recommended",
+    "description": "Fingerprint animation ??? when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
+    "removal": "Advanced",
     "list": "Oem",
     "dependencies": [],
     "neededBy": [],
     "labels": []
   },
   "com.android.systemui.overlay.fingerprint.anim.nlgs": {
-    "description": "Fingerprint animation from a lot of PNG files",
-    "removal": "Recommended",
+    "description": "Fingerprint animation ??? when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
+    "removal": "Advanced",
     "list": "Oem",
     "dependencies": [],
     "neededBy": [],
     "labels": []
   },
   "com.android.systemui.overlay.fingerprint.anim.tyjw": {
-    "description": "Fingerprint animation from a lot of PNG files",
-    "removal": "Recommended",
+    "description": "Fingerprint animation ??? when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
+    "removal": "Advanced",
     "list": "Oem",
     "dependencies": [],
     "neededBy": [],
     "labels": []
   },
   "com.android.systemui.overlay.fingerprint.anim.xklc": {
-    "description": "Fingerprint animation from a lot of PNG files",
-    "removal": "Recommended",
+    "description": "Fingerprint animation Ripple when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
+    "removal": "Advanced",
     "list": "Oem",
     "dependencies": [],
     "neededBy": [],
@@ -27508,7 +27508,7 @@
   },
   "com.android.systemui.overlay.fingerprint.anim.cosmos": {
     "list": "Oem",
-    "description": "Fingerprint Animation Cosmos when unlocking phone.",
+    "description": "Fingerprint animation Cosmos when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
@@ -27516,7 +27516,7 @@
   },
   "com.android.systemui.overlay.fingerprint.anim.fireworks": {
     "list": "Oem",
-    "description": "Fingerprint Animation Fireworks when unlocking phone.",
+    "description": "Fingerprint animation Fireworks when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
@@ -27524,7 +27524,7 @@
   },
   "com.android.systemui.overlay.fingerprint.anim.fy": {
     "list": "Oem",
-    "description": "Fingerprint Animation Fy when unlocking phone.",
+    "description": "Fingerprint animation Stardust when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
@@ -27532,7 +27532,7 @@
   },
   "com.android.systemui.overlay.fingerprint.anim.none": {
     "list": "Oem",
-    "description": "Fingerprint Animation None when unlocking phone.",
+    "description": "Fingerprint animation None when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
@@ -27540,7 +27540,7 @@
   },
   "com.android.systemui.overlay.fingerprint.anim.ripple": {
     "list": "Oem",
-    "description": "Fingerprint Animation Ripple when unlocking phone.",
+    "description": "Fingerprint animation Ripple when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
@@ -27548,7 +27548,7 @@
   },
   "com.android.systemui.overlay.fingerprint.anim.stripe": {
     "list": "Oem",
-    "description": "Fingerprint Animation Stripe when unlocking phone.",
+    "description": "Fingerprint animation Stripe when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
@@ -27556,7 +27556,7 @@
   },
   "com.android.systemui.overlay.fingerprint.anim.sw": {
     "list": "Oem",
-    "description": "Fingerprint Animation Sw when unlocking phone.",
+    "description": "Fingerprint animation Bubble when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
@@ -43311,7 +43311,7 @@
     "removal": "Advanced"
   },
   "com.android.systemui.overlay.fingerprint.anim.xw": {
-    "description": "Fingerprint animation from a lot of PNG files",
+    "description": "Fingerprint animation Swirl when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
