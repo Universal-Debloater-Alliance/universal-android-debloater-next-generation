@@ -314,6 +314,22 @@ mod tests {
     use chrono::TimeZone;
 
     #[test]
+    fn description_truncation_respects_unicode_and_short_limits() {
+        for (description, limit, expected) in [
+            ("é漢🙂abc", 5, "é漢..."),
+            ("你好世界", 4, "你好世界"),
+            ("abcdef", 0, ""),
+            ("abcdef", 1, "."),
+            ("abcdef", 2, ".."),
+            ("abcdef", 3, "..."),
+            ("abc\r\nsecond line", 10, "abc"),
+            ("", 0, ""),
+        ] {
+            assert_eq!(truncate_description(description, limit), expected);
+        }
+    }
+
+    #[test]
     fn selection_export_uses_the_requested_directory() {
         let dir = tempfile::tempdir().expect("temporary export directory");
         let export_dir = dir.path().join("backups");

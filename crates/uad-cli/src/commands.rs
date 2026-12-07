@@ -2,10 +2,10 @@ use clap::CommandFactory;
 use clap_complete::{Shell, generate};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
-use uad_core::adb::{ACommand, PmListPacksFlag};
+use uad_core::adb::{ACommand, PackageId, PmListPacksFlag};
 use uad_core::sync::{
-    CorePackage, Phone, User, apply_pkg_state_commands, get_package_state, query_package_state,
-    run_adb_shell_action, try_get_devices_list,
+    CorePackage, Phone, User, apply_pkg_state_commands, query_package_state, run_adb_shell_action,
+    try_get_devices_list,
 };
 use uad_core::uad_lists::{Package, PackageState, Removal, UadList, load_debloat_lists};
 use uad_core::utils::{matches_search, truncate_description};
@@ -121,6 +121,7 @@ pub fn list_packages(
     user_id: Option<u16>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let target_device = get_target_device(device)?;
+    let user = get_user(&target_device, user_id)?;
     let uad_lists = load_debloat_lists(false).unwrap_or_else(|lists| lists);
 
     println_or_exit!(
@@ -136,19 +137,7 @@ pub fn list_packages(
         search,
     };
 
-    let pm_flag = state_filter.and_then(StateFilter::to_pm_flag);
-    let system_packages = ACommand::new()
-        .shell(&target_device.adb_id)
-        .pm()
-        .list_packages_sys(pm_flag, user_id)?;
-
-    let displayed_count = display_package_list(
-        &system_packages,
-        &uad_lists,
-        &target_device.adb_id,
-        user_id,
-        &context,
-    )?;
+    let displayed_count = display_package_list(&target_device, user, &uad_lists, &context)?;
 
     if displayed_count == 0 {
         println_or_exit!("  No packages found matching the specified filters.");
@@ -161,31 +150,41 @@ pub fn list_packages(
 
 /// Display a list of packages with their info
 pub fn display_package_list(
-    packages: &[String],
+    device: &Phone,
+    user: User,
     uad_lists: &HashMap<String, Package>,
-    device_serial: &str,
-    user_id: Option<u16>,
     context: &PackageListContext,
 ) -> Result<usize, Box<dyn std::error::Error>> {
     let config = context.display_config();
     let mut displayed_count = 0;
 
-    let enabled_packages: HashSet<String> = ACommand::new()
-        .shell(device_serial)
-        .pm()
-        .list_packages_sys(Some(PmListPacksFlag::OnlyEnabled), user_id)
-        .unwrap_or_default()
+    let user_id = device.package_user_id(user.id)?;
+    let list = |flag| {
+        ACommand::new()
+            .shell(&device.adb_id)
+            .pm()
+            .list_packages_sys(flag, user_id)
+    };
+    let all = list(Some(PmListPacksFlag::IncludeUninstalled))?;
+    if all.is_empty() && !user.protected {
+        return Err(format!("ADB returned an empty system package list for {user}").into());
+    }
+    // Without a state filter, list only the packages installed for this user.
+    let packages = if context.state_filter.is_none() {
+        list(None)?
+    } else {
+        all
+    };
+    let state_list =
+        |flag| list(Some(flag)).map_err(|e| format!("Could not list the packages: {e}"));
+    let enabled_packages: HashSet<_> = state_list(PmListPacksFlag::OnlyEnabled)?
         .into_iter()
         .collect();
-    let disabled_packages: HashSet<String> = ACommand::new()
-        .shell(device_serial)
-        .pm()
-        .list_packages_sys(Some(PmListPacksFlag::OnlyDisabled), user_id)
-        .unwrap_or_default()
+    let disabled_packages: HashSet<_> = state_list(PmListPacksFlag::OnlyDisabled)?
         .into_iter()
         .collect();
 
-    for pkg_name in packages {
+    for pkg_name in &packages {
         let pkg_info = uad_lists.get(pkg_name);
 
         let pkg_state = if enabled_packages.contains(pkg_name) {
@@ -296,6 +295,23 @@ pub fn change_package_state(
     Ok(())
 }
 
+/// A valid uninstall request is already satisfied if the full inventory omits the name.
+pub fn action_package_state(
+    device: &Phone,
+    user: User,
+    name: &str,
+    target: PackageState,
+) -> Result<Option<PackageState>, Box<dyn std::error::Error>> {
+    if user.protected {
+        return Err(format!("Cannot modify packages for protected {user}.").into());
+    }
+    match query_package_state(&device.adb_id, name, device.package_user_id(user.id)?)? {
+        Some(state) => Ok(Some(state)),
+        None if target == PackageState::Uninstalled && PackageId::new(name).is_some() => Ok(None),
+        None => Err("Package not found on device".into()),
+    }
+}
+
 /// Process state change for a single package
 fn process_package_state_change(
     pkg_name: &str,
@@ -305,8 +321,10 @@ fn process_package_state_change(
     dry_run: bool,
     uad_lists: &HashMap<String, Package>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let current_state = get_package_state(&device.adb_id, pkg_name, Some(user.id))
-        .ok_or("Package not found on device")?;
+    let Some(current_state) = action_package_state(device, user, pkg_name, target_state)? else {
+        println!("    → {pkg_name} is already absent, skipping");
+        return Ok(());
+    };
 
     println!("  {} ({})", pkg_name, current_state);
 
@@ -330,25 +348,15 @@ fn process_package_state_change(
         list: pkg_info.map(|p| p.list).unwrap_or(UadList::Unlisted),
     };
 
-    let commands = apply_pkg_state_commands(&core_pkg, target_state, user, device)?;
-
-    if dry_run {
-        for cmd in &commands {
-            println!("    Would run: {}", cmd);
-        }
-    } else {
-        execute_with_fallback(
-            pkg_name,
-            target_state,
-            &core_pkg,
-            user,
-            device,
-            &commands,
-            "    ",
-        )?;
-    }
-
-    Ok(())
+    execute_with_fallback(
+        pkg_name,
+        target_state,
+        &core_pkg,
+        user,
+        device,
+        dry_run,
+        "    ",
+    )
 }
 
 /// Execute commands and verify package state with fallback
@@ -358,38 +366,52 @@ pub fn execute_with_fallback(
     core_pkg: &CorePackage,
     user: User,
     device: &Phone,
-    commands: &[String],
+    dry_run: bool,
     indent: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let commands = apply_pkg_state_commands(core_pkg, target_state, user, device)?;
+    if commands.is_empty() {
+        return Err(format!(
+            "Nothing to run: cannot go from {} to {target_state} for {package}",
+            core_pkg.state
+        )
+        .into());
+    }
+    if dry_run {
+        for cmd in &commands {
+            println!("{indent}Would run: {cmd}");
+        }
+        return Ok(());
+    }
+
     // Capture the before-state of packages on other users for cross-user detection
     let before_cross_user_states =
         uad_core::sync::capture_cross_user_states(package, &device.adb_id, user.id, device);
 
     // Execute commands
-    for cmd in commands {
-        match run_adb_shell_action(&device.adb_id, cmd.as_str()) {
-            Ok(_) => println!("{}✓ {}", indent, cmd),
-            Err(e) => {
-                return Err(format!("{indent}✗ Failed to execute `{cmd}`: {e:?}").into());
-            }
-        }
+    for cmd in &commands {
+        run_adb_shell_action(&device.adb_id, cmd)?;
+        println!("{}✓ {}", indent, cmd);
     }
 
     // Verify package state and attempt fallback if needed
-    let actual_state =
-        match query_package_state(&device.adb_id, package, device.package_user_id(user.id)?)
-            .map_err(|error| format!("Could not verify the state of '{package}': {error}"))?
-        {
-            Some(state) => state,
-            None if target_state == PackageState::Uninstalled => PackageState::Uninstalled,
-            None => {
-                return Err(format!(
-                    "Package '{package}' was not found on device for user {}",
-                    user.id
-                )
-                .into());
-            }
-        };
+    // A failed query does not mean that the package is uninstalled.
+    let reinstalled =
+        core_pkg.state == PackageState::Uninstalled && target_state == PackageState::Enabled;
+    let actual_state = match device
+        .finish_package_action(user, package, reinstalled)
+        .map_err(|e| e.with_context(format_args!("Could not verify the state of '{package}'")))?
+    {
+        Some(state) => state,
+        None if target_state == PackageState::Uninstalled => PackageState::Uninstalled,
+        None => {
+            return Err(format!(
+                "Package '{package}' was not found on device for user {}",
+                user.id
+            )
+            .into());
+        }
+    };
 
     if actual_state != target_state {
         println!(
@@ -397,6 +419,7 @@ pub fn execute_with_fallback(
             indent, target_state, actual_state
         );
 
+        // Attempt fallback
         let fallback_action =
             uad_core::sync::attempt_fallback(core_pkg, target_state, actual_state, user, device)?;
         println!("{}↻ Fallback: {}", indent, fallback_action);
@@ -446,8 +469,12 @@ pub fn show_package_info(
         println!("Device: {} ({})", target_device.model, target_device.adb_id);
         println!("User:   {}", user.id);
 
-        let state = get_package_state(&target_device.adb_id, package, Some(user.id))
-            .ok_or("Package not found on device")?;
+        let state = query_package_state(
+            &target_device.adb_id,
+            package,
+            target_device.package_user_id(user.id)?,
+        )?
+        .ok_or("Package not found on device")?;
         println!("  State: {}", state);
     }
 
