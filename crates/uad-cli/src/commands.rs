@@ -330,7 +330,7 @@ fn process_package_state_change(
         list: pkg_info.map(|p| p.list).unwrap_or(UadList::Unlisted),
     };
 
-    let commands = apply_pkg_state_commands(&core_pkg, target_state, user, device);
+    let commands = apply_pkg_state_commands(&core_pkg, target_state, user, device)?;
 
     if dry_run {
         for cmd in &commands {

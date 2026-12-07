@@ -77,6 +77,35 @@ impl Phone {
             _ => Ok(Some(id)),
         }
     }
+
+    /// Check the resulting state. If a reinstall left the package disabled, enable it and verify again.
+    pub fn finish_package_action(
+        &self,
+        user: User,
+        name: &str,
+        reinstalled: bool,
+    ) -> Result<Option<PackageState>, AdbError> {
+        let user_id = self.package_user_id(user.id)?;
+        let read_state = || query_package_state(&self.adb_id, name, user_id);
+        let actual = read_state()?;
+        if reinstalled && actual == Some(PackageState::Disabled) {
+            let commands = request_builder(&["pm enable"], name, user_id.map(|_| user));
+            if let Err(mut refusal) = execute_first_command(&commands, self) {
+                if let Err(error) = read_state() {
+                    use std::fmt::Write;
+                    let _ = write!(
+                        refusal.diagnostic,
+                        "\nCould not verify the final package state: {error}"
+                    );
+                }
+                return Err(refusal);
+            }
+            let confirmed = read_state()?.unwrap_or(PackageState::Uninstalled);
+            verify_fallback_state(PackageState::Enabled, confirmed)?;
+            return Ok(Some(confirmed));
+        }
+        Ok(actual)
+    }
 }
 
 /// `UserInfo` but relevant to UAD
@@ -106,11 +135,113 @@ impl std::fmt::Display for User {
     }
 }
 
-/// An enum to contain different variants for errors yielded by ADB.
-#[derive(Debug, Clone)]
-pub enum AdbError {
-    Generic(String),
+/// A package action failure, with optional advice for a recognized Android diagnostic.
+#[derive(Clone, Debug)]
+pub struct AdbError {
+    pub context: String,
+    pub diagnostic: String,
+    pub advice: Option<AdbAdvice>,
 }
+
+#[derive(Clone, Debug)]
+pub struct AdbAdvice {
+    heading: &'static str,
+    pub explanation: &'static str,
+    pub tip: &'static str,
+}
+
+impl From<String> for AdbError {
+    fn from(diagnostic: String) -> Self {
+        Self {
+            context: String::new(),
+            diagnostic,
+            advice: None,
+        }
+    }
+}
+
+impl From<&str> for AdbError {
+    fn from(diagnostic: &str) -> Self {
+        diagnostic.to_owned().into()
+    }
+}
+
+impl AdbError {
+    #[must_use]
+    pub fn with_context(mut self, context: impl std::fmt::Display) -> Self {
+        self.context = format!("{context}: {}", self.context);
+        self
+    }
+
+    /// Attach an explanation to recognized Android errors and keep the original diagnostic intact.
+    #[must_use]
+    pub fn from_action(action: &str, diagnostic: String) -> Self {
+        let explain = |explanation, tip| AdbAdvice {
+            heading: "",
+            explanation,
+            tip,
+        };
+        let advice = if diagnostic.contains("DELETE_FAILED_USER_RESTRICTED") {
+            // Common Samsung errors
+            explain(
+                "Cannot uninstall: This package is restricted by the device manufacturer (Samsung Knox or similar).",
+                "Try disabling the package instead, or check device settings for Knox/security restrictions.",
+            )
+        } else if diagnostic.contains("NOT_INSTALLED_FOR_USER") {
+            explain(
+                "Package is not installed for the current user.",
+                "The package may be installed for a different user profile or work profile.",
+            )
+        } else if diagnostic.contains("Shell cannot change component state for null") {
+            // Empty package name error
+            explain(
+                "Invalid package: Empty package name detected.",
+                "Please refresh the package list and try again.",
+            )
+        } else if diagnostic.contains("Permission denied")
+            || diagnostic.contains("INSTALL_FAILED_PERMISSION_MODEL_DOWNGRADE")
+        {
+            // Generic permission errors
+            AdbAdvice {
+                heading: "Permission denied: ",
+                explanation: "Insufficient privileges to perform this action.",
+                tip: "This may require root access or the package is protected by the system.",
+            }
+        } else if diagnostic.contains("DELETE_FAILED_DEVICE_POLICY_MANAGER") {
+            // Work profile / managed device errors
+            explain(
+                "Cannot modify: Package is managed by device policy (MDM/EMM).",
+                "Contact your IT administrator if this is a work device.",
+            )
+        } else {
+            // Generic failure with context
+            return Self {
+                context: format!("{action} -> "),
+                ..diagnostic.into()
+            };
+        };
+        Self {
+            diagnostic,
+            advice: Some(advice),
+            context: String::new(),
+        }
+    }
+}
+
+impl std::fmt::Display for AdbError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.context)?;
+        if let Some(advice) = &self.advice {
+            writeln!(f, "{}{}", advice.heading, advice.explanation)?;
+            writeln!(f, "Error: {}", self.diagnostic)?;
+            write!(f, "Tip: {}", advice.tip)
+        } else {
+            f.write_str(&self.diagnostic)
+        }
+    }
+}
+
+impl std::error::Error for AdbError {}
 
 /// Run an arbitrary shell action via the typed ADB wrapper.
 /// This replaces the deprecated `adb_shell_command`.
@@ -122,75 +253,15 @@ pub fn run_adb_shell_action<S: AsRef<str>>(
 ) -> Result<String, AdbError> {
     let serial = device_serial.as_ref();
 
-    match AdbCommand::new().shell(serial).raw(action) {
-        Ok(o) => {
-            if ["Error", "Failure"].iter().any(|&e| o.contains(e)) {
-                let friendly_msg = make_friendly_error_message(&o, action);
-                return Err(AdbError::Generic(friendly_msg));
-            }
-            info!("{action} -> {o}");
-            Ok(o)
+    let diagnostic = match AdbCommand::new().shell(serial).raw(action) {
+        Ok(output) if !crate::adb::command_failed(&output) => {
+            info!("{action} -> {output}");
+            return Ok(output);
         }
-        Err(err) => {
-            if !err.contains("[not installed for") {
-                let friendly_msg = make_friendly_error_message(&err, action);
-                return Err(AdbError::Generic(friendly_msg));
-            }
-            Err(AdbError::Generic(err))
-        }
-    }
-}
-
-/// Convert common OEM-specific ADB error messages into user-friendly explanations.
-fn make_friendly_error_message(error_output: &str, action: &str) -> String {
-    // Common Samsung errors
-    if error_output.contains("DELETE_FAILED_USER_RESTRICTED") {
-        return format!(
-            "Cannot uninstall: This package is restricted by the device manufacturer (Samsung Knox or similar).\n\
-            Error: {error_output}\n\
-            Tip: Try disabling the package instead, or check device settings for Knox/security restrictions."
-        );
-    }
-
-    if error_output.contains("NOT_INSTALLED_FOR_USER") {
-        return format!(
-            "Package is not installed for the current user.\n\
-            Error: {error_output}\n\
-            Tip: The package may be installed for a different user profile or work profile."
-        );
-    }
-
-    // Empty package name error
-    if error_output.contains("Shell cannot change component state for null") {
-        return format!(
-            "Invalid package: Empty package name detected.\n\
-            Error: {error_output}\n\
-            Tip: Please refresh the package list and try again."
-        );
-    }
-
-    // Generic permission errors
-    if error_output.contains("Permission denied")
-        || error_output.contains("INSTALL_FAILED_PERMISSION_MODEL_DOWNGRADE")
-    {
-        return format!(
-            "Permission denied: Insufficient privileges to perform this action.\n\
-            Error: {error_output}\n\
-            Tip: This may require root access or the package is protected by the system."
-        );
-    }
-
-    // Work profile / managed device errors
-    if error_output.contains("DELETE_FAILED_DEVICE_POLICY_MANAGER") {
-        return format!(
-            "Cannot modify: Package is managed by device policy (MDM/EMM).\n\
-            Error: {error_output}\n\
-            Tip: Contact your IT administrator if this is a work device."
-        );
-    }
-
-    // Generic failure with context
-    format!("{action} -> {error_output}")
+        Err(error) if error.contains("[not installed for") => return Err(error.into()),
+        Ok(output) | Err(output) => output,
+    };
+    Err(AdbError::from_action(action, diagnostic))
 }
 
 /// If `None`, returns an empty String, not " --user 0"
@@ -212,13 +283,25 @@ pub struct CorePackage {
     pub list: crate::uad_lists::UadList,
 }
 
-#[must_use]
 pub fn apply_pkg_state_commands(
     package: &CorePackage,
     wanted_state: PackageState,
     selected_user: User,
     phone: &Phone,
-) -> Vec<String> {
+) -> Result<Vec<String>, String> {
+    let user = phone
+        .package_user_id(selected_user.id)?
+        .map(|_| selected_user);
+    commands_for_user(package, wanted_state, user, phone)
+}
+
+/// Plan one package transition after the caller has resolved the target user.
+pub(crate) fn commands_for_user(
+    package: &CorePackage,
+    wanted_state: PackageState,
+    user: Option<User>,
+    phone: &Phone,
+) -> Result<Vec<String>, String> {
     // https://github.com/Universal-Debloater-Alliance/universal-android-debloater/wiki/ADB-reference
     // ALWAYS PUT THE COMMAND THAT CHANGES THE PACKAGE STATE FIRST!
     let commands = match wanted_state {
@@ -227,13 +310,15 @@ pub fn apply_pkg_state_commands(
             PackageState::Uninstalled => match phone.android_sdk {
                 i if i >= 23 => vec!["cmd package install-existing"],
                 21 | 22 => vec!["pm unhide"],
-                19 | 20 => vec!["pm unblock", PM_CLEAR_PACK],
-                _ => unreachable!("already prevented by the GUI"),
+                19 | 20 => vec!["pm unblock"],
+                sdk => return Err(format!("Cannot reinstall a package on Android SDK {sdk}.")),
             },
             _ => vec![],
         },
         PackageState::Disabled => match package.state {
-            PackageState::Uninstalled | PackageState::Enabled => {
+            // Not for an uninstalled package: it would stay uninstalled,
+            // and be disabled the next time it is installed.
+            PackageState::Enabled => {
                 if supports_disabling(phone) {
                     vec!["pm disable-user", "am force-stop", PM_CLEAR_PACK]
                 } else {
@@ -253,8 +338,7 @@ pub fn apply_pkg_state_commands(
         PackageState::All => vec![],
     }; // this should be a `tinyvec`, as `len <= 4`
 
-    let user = supports_multi_user(phone).then_some(selected_user);
-    request_builder(&commands, &package.name, user)
+    Ok(request_builder(&commands, &package.name, user))
 }
 
 /// Build a command request to be sent via ADB to a device.
@@ -319,9 +403,9 @@ pub fn get_android_sdk(device_serial: &str) -> u8 {
     AdbCommand::new()
         .shell(device_serial)
         .getprop("ro.build.version.sdk")
-        .map_or(0, |sdk| {
-            sdk.parse().expect("SDK version numeral must be valid")
-        })
+        .ok()
+        .and_then(|sdk| sdk.parse().ok())
+        .unwrap_or(0)
 }
 
 /// Capture the current state of a package across all non-protected users.
@@ -373,6 +457,28 @@ pub fn detect_cross_user_behavior(
 
     let after_states =
         check_cross_user_package_existence(package_name, device_serial, target_user_id, phone);
+    cross_user_change(target_user_id, wanted_state, before_states, &after_states)
+}
+
+/// Compare the package of the other users before and after an action on `target_user_id`.
+fn cross_user_change(
+    target_user_id: u16,
+    wanted_state: PackageState,
+    before_states: &[(u16, PackageState)],
+    after_states: &[(u16, PackageState)],
+) -> Option<String> {
+    // Check if a user didn't have the package before (not tracked or package didn't exist).
+    // Detects packages that appear on users where they didn't exist previously (OEM cross-user restoration).
+    let was_package_absent_before = |uid: &u16| {
+        before_states
+            .iter()
+            .find(|(before_uid, _)| before_uid == uid)
+            .is_none_or(|(_, before_state)| *before_state == PackageState::Uninstalled)
+    };
+    let newly_appeared: Vec<_> = after_states
+        .iter()
+        .filter(|(uid, _after_state)| was_package_absent_before(uid))
+        .collect();
 
     match wanted_state {
         PackageState::Uninstalled => {
@@ -402,9 +508,12 @@ pub fn detect_cross_user_behavior(
                         "Detected cross-user uninstall: package was also uninstalled from {user_list} after uninstalling from user {target_user_id}"
                     ))
                 }
+            } else if newly_appeared.is_empty() {
+                // The other users only kept the package they already had.
+                None
             } else {
                 // Case A: Uninstall → Restore (package appears on other users)
-                let user_list = after_states
+                let user_list = newly_appeared
                     .iter()
                     .map(|(uid, state)| format!("user {uid} ({state:?})"))
                     .collect::<Vec<_>>()
@@ -417,21 +526,6 @@ pub fn detect_cross_user_behavior(
         }
         PackageState::Enabled | PackageState::Disabled => {
             // Case C: Restore → Restore (package appears on other users)
-
-            // Check if a user didn't have the package before (not tracked or package didn't exist).
-            // Detects packages that appear on users where they didn't exist previously (OEM cross-user restoration).
-            let was_package_absent_before = |uid: &u16| {
-                before_states
-                    .iter()
-                    .find(|(before_uid, _)| before_uid == uid)
-                    .is_none_or(|(_, before_state)| *before_state == PackageState::Uninstalled)
-            };
-
-            let newly_appeared: Vec<_> = after_states
-                .iter()
-                .filter(|(uid, _after_state)| was_package_absent_before(uid))
-                .collect();
-
             if newly_appeared.is_empty() {
                 None
             } else {
@@ -666,15 +760,9 @@ fn package_with_state(package: &CorePackage, state: PackageState) -> CorePackage
 }
 
 /// Executes the first available command and returns the result.
-fn execute_first_command(commands: &[String], phone: &Phone) -> Result<(), String> {
-    if commands.is_empty() {
-        return Err("No command available".to_string());
-    }
-    AdbCommand::new()
-        .shell(&phone.adb_id)
-        .raw(&commands[0])
-        .map(|_| ())
-        .map_err(|err| err.clone())
+fn execute_first_command(commands: &[String], phone: &Phone) -> Result<(), AdbError> {
+    let command = commands.first().ok_or("No command available")?;
+    run_adb_shell_action(&phone.adb_id, command).map(|_| ())
 }
 
 /// Attempt fallback action when package state verification fails
@@ -684,69 +772,131 @@ pub fn attempt_fallback(
     actual_state: PackageState,
     user: User,
     phone: &Phone,
-) -> Result<String, String> {
+) -> Result<String, AdbError> {
+    let (expected, message) =
+        run_fallback_commands(package, wanted_state, actual_state, user, phone)?;
+    // Recovery reinstalls the package when its target is Enabled.
+    let confirmed = phone
+        .finish_package_action(user, &package.name, expected == PackageState::Enabled)?
+        .unwrap_or(PackageState::Uninstalled);
+    verify_fallback_state(expected, confirmed)?;
+    Ok(message.to_owned())
+}
+
+pub fn verify_fallback_state(
+    expected: PackageState,
+    confirmed: PackageState,
+) -> Result<(), String> {
+    if confirmed == expected {
+        Ok(())
+    } else {
+        Err(format!(
+            "After recovery, expected {expected:?} but found {confirmed:?}."
+        ))
+    }
+}
+
+/// Run the recovery commands and return the state the caller must verify.
+pub fn run_fallback_commands(
+    package: &CorePackage,
+    wanted_state: PackageState,
+    actual_state: PackageState,
+    user: User,
+    phone: &Phone,
+) -> Result<(PackageState, &'static str), AdbError> {
     match (wanted_state, actual_state) {
         // Case 1: Tried to uninstall but package was reinstalled -> disable it
         (PackageState::Uninstalled, PackageState::Enabled) => {
             let pkg = package_with_state(package, PackageState::Enabled);
-            let commands = apply_pkg_state_commands(&pkg, PackageState::Disabled, user, phone);
+            let commands = apply_pkg_state_commands(&pkg, PackageState::Disabled, user, phone)?;
             execute_first_command(&commands, phone)
-                .map(|()| "disabled package instead of uninstalling".to_string())
-                .map_err(|e| format!("Failed to disable package: {e}"))
+                .map_err(|e| e.with_context("Failed to disable package"))?;
+            Ok((
+                PackageState::Disabled,
+                "disabled package instead of uninstalling",
+            ))
         }
 
         // Case 2: Tried to disable but package re-enabled itself -> try uninstall
         (PackageState::Disabled, PackageState::Enabled) => {
             let pkg = package_with_state(package, PackageState::Enabled);
-            let commands = apply_pkg_state_commands(&pkg, PackageState::Uninstalled, user, phone);
+            let commands = apply_pkg_state_commands(&pkg, PackageState::Uninstalled, user, phone)?;
             execute_first_command(&commands, phone)
-                .map_err(|e| format!("Failed to uninstall: {e}"))?;
+                .map_err(|e| e.with_context("Failed to uninstall"))?;
 
-            // Verify the package was actually uninstalled
-            match query_package_state(
-                &phone.adb_id,
-                &package.name,
-                phone.package_user_id(user.id)?,
-            )? {
-                Some(PackageState::Uninstalled) | None => {
-                    Ok("uninstalled package instead of disabling".to_string())
-                }
-                _ => Err("Package still exists after uninstall attempt".to_string()),
-            }
+            Ok((
+                PackageState::Uninstalled,
+                "uninstalled package instead of disabling",
+            ))
         }
 
         // Case 3: Tried to enable but package was disabled -> try uninstall then reinstall
         (PackageState::Enabled, PackageState::Disabled) => {
-            let pkg = package_with_state(package, PackageState::Disabled);
-            let uninstall_cmds =
-                apply_pkg_state_commands(&pkg, PackageState::Uninstalled, user, phone);
-            execute_first_command(&uninstall_cmds, phone)
-                .map_err(|e| format!("Failed to uninstall for reinstall: {e}"))?;
-
-            // Now try to reinstall/enable
             let pkg_uninstalled = package_with_state(package, PackageState::Uninstalled);
             let enable_cmds =
-                apply_pkg_state_commands(&pkg_uninstalled, PackageState::Enabled, user, phone);
+                apply_pkg_state_commands(&pkg_uninstalled, PackageState::Enabled, user, phone)?;
 
             if enable_cmds.is_empty() {
-                return Ok("uninstalled package but couldn't reinstall".to_string());
+                return Err("No command available to reinstall the package".into());
             }
 
+            let uninstall_cmds = if phone.android_sdk >= 23 {
+                // Some devices lack install-existing, and older versions omit it from help.
+                // With no package argument, Android validates the command without changing a package.
+                let probe = format!("cmd package install-existing --user {}", user.id);
+                let reply = match AdbCommand::new().shell(&phone.adb_id).raw(&probe) {
+                    Ok(reply) | Err(reply) => reply,
+                };
+                if !reply
+                    .trim()
+                    .eq_ignore_ascii_case("Error: package name not specified")
+                {
+                    return Err(format!(
+                        "Cannot confirm install-existing support for {user}. Skipping uninstall. {reply}"
+                    ).into());
+                }
+                request_builder(&["pm uninstall -k"], &package.name, Some(user))
+            } else {
+                let pkg = package_with_state(package, PackageState::Disabled);
+                apply_pkg_state_commands(&pkg, PackageState::Uninstalled, user, phone)?
+            };
+
+            execute_first_command(&uninstall_cmds, phone)
+                .map_err(|e| e.with_context("Failed to uninstall for reinstall"))?;
             execute_first_command(&enable_cmds, phone)
-                .map(|()| "uninstalled and reinstalled package to enable it".to_string())
-                .map_err(|e| format!("Failed to reinstall package: {e}"))
+                .map_err(|e| e.with_context("Failed to reinstall package"))?;
+            Ok((
+                PackageState::Enabled,
+                "uninstalled and reinstalled package to enable it",
+            ))
         }
 
         // Other cases - no fallback available
         _ => Err(format!(
             "No fallback available for wanted state {wanted_state:?} and actual state {actual_state:?}"
-        )),
+        ).into()),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explained_action_errors_keep_the_full_android_reply() {
+        let diagnostic = "ERROR: NOT_INSTALLED_FOR_USER\n  Android detail";
+        let explanation = "Package is not installed for the current user.";
+        let tip = "Tip: The package may be installed for a different user profile or work profile.";
+        let action = "pm uninstall --user 10 com.example.app";
+        let error = AdbError::from_action(action, diagnostic.to_owned())
+            .with_context("Failed to uninstall");
+        assert_eq!(
+            error.to_string(),
+            format!("Failed to uninstall: {explanation}\nError: {diagnostic}\n{tip}")
+        );
+        let refusal = AdbError::from_action(action, "ERROR: refused".to_owned());
+        assert_eq!(refusal.to_string(), format!("{action} -> ERROR: refused"));
+    }
 
     #[test]
     fn only_an_unsupported_user_list_can_fall_back_to_the_owner() {
@@ -773,5 +923,40 @@ mod tests {
         assert!(phone.package_user_id(10).is_err());
         phone.android_sdk = 35;
         assert_eq!(phone.package_user_id(10), Ok(Some(10)));
+    }
+
+    #[test]
+    fn an_uninstalled_package_is_not_disabled() {
+        let phone = Phone {
+            android_sdk: 35,
+            ..Phone::default()
+        };
+        let commands = |state| {
+            let package = CorePackage {
+                name: "com.example.app".to_string(),
+                description: String::new(),
+                removal: crate::uad_lists::Removal::Recommended,
+                state,
+                list: crate::uad_lists::UadList::Misc,
+            };
+            apply_pkg_state_commands(&package, PackageState::Disabled, User::default(), &phone)
+                .unwrap()
+        };
+        assert_eq!(commands(PackageState::Enabled).len(), 3);
+        assert_eq!(commands(PackageState::Uninstalled), Vec::<String>::new());
+    }
+
+    #[test]
+    fn uninstall_only_reports_users_where_the_package_appeared() {
+        let enabled = [(10, PackageState::Enabled)];
+        // The other user kept its package.
+        assert_eq!(
+            cross_user_change(0, PackageState::Uninstalled, &enabled, &enabled),
+            None
+        );
+        // It was uninstalled for the other user, and came back.
+        let uninstalled = [(10, PackageState::Uninstalled)];
+        let message = cross_user_change(0, PackageState::Uninstalled, &uninstalled, &enabled);
+        assert!(message.unwrap().contains("cross-user restoration"));
     }
 }
