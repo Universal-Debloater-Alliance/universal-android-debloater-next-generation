@@ -46,6 +46,7 @@ pub enum LoadingState {
     #[default]
     FindingPhones,
     LoadingPackages,
+    WaitingForActions,
     UpdatingUad,
     Ready,
     RestoringDevice(String),
@@ -56,8 +57,15 @@ pub enum LoadingState {
 #[allow(clippy::struct_excessive_bools, reason = "Not a state-machine")]
 pub struct List {
     pub loading_state: LoadingState,
+    pub(crate) load_id: u64,
+    pending_definitions: Option<u64>,
+    loaded_serial: Option<String>,
     pub(crate) inventory_errors: HashMap<usize, String>,
     pending_actions: HashMap<String, usize>,
+    /// Keep filters and eligible selections during a same-phone reread.
+    preserve_selection: bool,
+    /// Actions or new definitions made the last inventory read stale.
+    reread_packages: bool,
     pub uad_lists: PackageHashMap,
     /// packages of all users of the phone
     pub phone_packages: Vec<Vec<PackageRow>>,
@@ -85,9 +93,9 @@ pub struct List {
 #[derive(Debug, Clone)]
 pub enum Message {
     LoadUadList(bool),
-    LoadPhonePackages((PackageHashMap, UadListState)),
+    LoadPhonePackages(u64, (PackageHashMap, UadListState)),
     /// Packages of the device with the given serial
-    ApplyFilters(String, Vec<Result<Vec<PackageRow>, String>>),
+    ApplyFilters(u64, String, Vec<Result<Vec<PackageRow>, String>>),
     RestoringDevice(Result<PackageInfo, uad_core::sync::AdbError>),
     DismissFallbackNotifications,
     VerifyAndFallbackFinished(VerifyAndFallbackResult),
@@ -103,7 +111,6 @@ pub enum Message {
     ModalHide,
     ModalUserSelected(User),
     ModalValidate,
-    ClearSelectedPackages,
     ADBSatisfied(bool),
     UpdateFailed,
     GoToUrl(PathBuf),
@@ -161,13 +168,34 @@ impl List {
             }
             Message::ModalHide => self.on_modal_hide(),
             Message::ModalValidate => self.on_modal_validate(settings, selected_device),
-            Message::LoadUadList(remote) => self.on_load_uad_list(remote, selected_device),
-            Message::LoadPhonePackages(payload) => {
+            Message::LoadUadList(remote) => {
+                self.reset_package_rows();
+                self.load_uad_list(remote, selected_device)
+            }
+            Message::LoadPhonePackages(id, (uad_lists, list_state)) if id != self.load_id => {
+                // A phone switch can finish loading cached definitions before this download.
+                if self.pending_definitions == Some(id) {
+                    self.pending_definitions = None;
+                    self.uad_lists = uad_lists;
+                    *list_update_state = list_state;
+                    self.reread_packages = true;
+                    return self.refresh_if_needed(selected_device);
+                }
+                Task::none()
+            }
+            Message::ApplyFilters(id, ..) if id != self.load_id => Task::none(),
+            Message::LoadPhonePackages(id, payload) => {
+                if self.pending_definitions == Some(id) {
+                    self.pending_definitions = None;
+                }
                 self.on_load_phone_packages(payload, selected_device, list_update_state)
             }
-            Message::ApplyFilters(serial, packages) => {
-                self.on_apply_filters(&serial, packages, selected_device)
-            }
+            Message::ApplyFilters(_, serial, packages) => self.on_apply_filters(
+                &serial,
+                packages,
+                selected_device,
+                settings.general.expert_mode,
+            ),
             Message::DismissFallbackNotifications => self.on_dismiss_fallback_notifications(),
             Message::ToggleAllSelected(selected) => {
                 self.on_toggle_all_selected(selected, settings, selected_device, list_update_state)
@@ -186,10 +214,6 @@ impl List {
             ),
             Message::ModalUserSelected(user) => {
                 self.on_modal_user_selected(user, settings, selected_device, list_update_state)
-            }
-            Message::ClearSelectedPackages => {
-                self.selected_packages.clear();
-                Task::none()
             }
             Message::ADBSatisfied(result) => self.on_adb_satisfied(result),
             Message::UpdateFailed => self.on_update_failed(),
@@ -217,6 +241,10 @@ impl List {
                 self.pending_actions.remove(serial);
             }
         }
+        // ADB can lose the reply after the phone has applied the command.
+        if selected_device.adb_id == *serial {
+            self.reread_packages = true;
+        }
         if let Some(notification) = result.notification {
             self.fallback_notifications.push(notification);
         }
@@ -237,7 +265,7 @@ impl List {
             }
             Self::filter_package_lists(self);
         }
-        Task::none()
+        self.refresh_if_needed(selected_device)
     }
 
     fn append_error(&mut self, error: String) {
@@ -302,6 +330,11 @@ impl List {
             }
             LoadingState::LoadingPackages => waiting_view(
                 "Pulling packages from the device. Please wait...",
+                None,
+                style::Text::Default,
+            ),
+            LoadingState::WaitingForActions => waiting_view(
+                "Waiting for package actions to finish...",
                 None,
                 style::Text::Default,
             ),
@@ -999,23 +1032,73 @@ impl List {
         tasks
     }
 
-    fn actions_enabled(&self, phone: &Phone) -> bool {
-        self.selected_user.is_some_and(|user| !user.protected)
+    pub(crate) fn reset_inventory(&mut self) {
+        self.fallback_notifications.clear();
+        self.reset_package_rows();
+    }
+
+    pub(crate) fn reset_package_rows(&mut self) {
+        *self = Self {
+            load_id: self.load_id + 1,
+            pending_definitions: self.pending_definitions,
+            is_adb_satisfied: self.is_adb_satisfied,
+            pending_actions: std::mem::take(&mut self.pending_actions),
+            error_modal: self.error_modal.take(),
+            fallback_notifications: std::mem::take(&mut self.fallback_notifications),
+            uad_lists: std::mem::take(&mut self.uad_lists),
+            ..Self::default()
+        };
+    }
+
+    pub(crate) fn inventory_ready(&self, phone: &Phone) -> bool {
+        !phone.user_list.is_empty()
+            && self.loaded_serial.as_ref() == Some(&phone.adb_id)
+            && !phone.adb_id.is_empty()
+    }
+
+    pub(crate) fn inventory_current(&self, phone: &Phone) -> bool {
+        self.inventory_ready(phone)
+            && !self.reread_packages
             && !self.pending_actions.contains_key(&phone.adb_id)
     }
 
-    fn on_load_uad_list(&mut self, remote: bool, selected_device: &Phone) -> Task<Message> {
+    fn actions_enabled(&self, phone: &Phone) -> bool {
+        self.selected_user.is_some_and(|u| !u.protected) && self.inventory_current(phone)
+    }
+
+    fn refresh_if_needed(&mut self, phone: &Phone) -> Task<Message> {
+        if self.reread_packages
+            && (self.inventory_ready(phone)
+                || matches!(self.loading_state, LoadingState::WaitingForActions))
+            && !self.pending_actions.contains_key(&phone.adb_id)
+        {
+            self.preserve_selection = self.selected_user.is_some();
+            self.loaded_serial = None;
+            self.load_id += 1;
+            self.loading_state = LoadingState::LoadingPackages;
+            self.read_packages(phone)
+        } else {
+            Task::none()
+        }
+    }
+
+    pub(crate) fn load_uad_list(&mut self, remote: bool, selected_device: &Phone) -> Task<Message> {
         info!("{:-^65}", "-");
         info!(
             "ANDROID_SDK: {} | DEVICE: {}",
             selected_device.android_sdk, selected_device.model
         );
         info!("{:-^65}", "-");
+        self.loaded_serial = None;
+        self.preserve_selection = false;
         self.loading_state = LoadingState::DownloadingList;
+        self.load_id += 1;
+        let id = self.load_id;
+        self.pending_definitions = Some(id);
         let phone = selected_device.clone();
         Task::perform(
             async move { Self::init_apps_view(remote, &phone) },
-            Message::LoadPhonePackages,
+            move |lists| Message::LoadPhonePackages(id, lists),
         )
     }
 
@@ -1027,15 +1110,27 @@ impl List {
     ) -> Task<Message> {
         let (uad_list, list_state) = payload;
         self.loading_state = LoadingState::LoadingPackages;
-        self.uad_lists.clone_from(&uad_list);
+        self.uad_lists = uad_list;
         *list_update_state = list_state;
+        self.read_packages(selected_device)
+    }
+
+    /// Read the packages of the device in the background.
+    fn read_packages(&mut self, selected_device: &Phone) -> Task<Message> {
+        self.reread_packages = false;
+        if selected_device.user_list.is_empty() {
+            self.loading_state = LoadingState::Ready;
+            return Task::none();
+        }
+        let id = self.load_id;
+        let uad_list = self.uad_lists.clone();
         let phone = selected_device.clone();
         Task::perform(
             async move {
                 let packages = Self::load_packages(&uad_list, &phone);
                 (phone.adb_id, packages)
             },
-            |(serial, packages)| Message::ApplyFilters(serial, packages),
+            move |(serial, packages)| Message::ApplyFilters(id, serial, packages),
         )
     }
 
@@ -1044,14 +1139,26 @@ impl List {
         device_serial: &str,
         packages: Vec<Result<Vec<PackageRow>, String>>,
         selected_device: &Phone,
+        expert_mode: bool,
     ) -> Task<Message> {
         // Another device was selected while these packages were loading.
         if device_serial != selected_device.adb_id {
             return Task::none();
         }
+        // An action or definitions update may have finished while these rows were loading.
+        if self.reread_packages {
+            if self.pending_actions.contains_key(device_serial) {
+                // The last action will start a fresh read. Discard these obsolete rows.
+                self.loading_state = LoadingState::WaitingForActions;
+                return Task::none();
+            }
+            return self.read_packages(selected_device);
+        }
+        self.loaded_serial = Some(device_serial.to_owned());
         self.inventory_errors.clear();
         self.description_content = text_editor::Content::new();
         self.current_package_index = 0;
+        let old_packages = std::mem::take(&mut self.phone_packages);
         self.phone_packages = packages
             .into_iter()
             .enumerate()
@@ -1065,13 +1172,42 @@ impl List {
                 })
             })
             .collect();
-
-        // The selection refers to rows of the previous list.
         self.selected_packages.clear();
-        self.all_selected = false;
-        self.selected_removal = Some(Removal::Recommended);
-        self.selected_package_state = Some(PackageState::Enabled);
-        self.selected_list = Some(UadList::All);
+        let keep_filters = std::mem::take(&mut self.preserve_selection);
+        if keep_filters {
+            // A same-phone reread keeps the same user list. Take the latest selections
+            // from each user's old rows, including changes made while the read ran.
+            for user in selected_device
+                .user_list
+                .iter()
+                .filter(|user| !user.protected)
+            {
+                if let (Some(old_rows), Some(rows)) = (
+                    old_packages.get(user.index),
+                    self.phone_packages.get_mut(user.index),
+                ) {
+                    let selected: HashMap<_, _> = old_rows
+                        .iter()
+                        .filter(|row| row.selected)
+                        .map(|row| (row.name.as_str(), row))
+                        .collect();
+                    for (index, row) in rows.iter_mut().enumerate() {
+                        if let Some(old) = selected.get(row.name.as_str())
+                            && old.state == row.state
+                            && (expert_mode || !needs_expert_mode(row))
+                        {
+                            row.selected = true;
+                            row.retry_target = old.retry_target;
+                            self.selected_packages.push((user.index, index));
+                        }
+                    }
+                }
+            }
+        } else {
+            self.selected_removal = Some(Removal::Recommended);
+            self.selected_package_state = Some(PackageState::Enabled);
+            self.selected_list = Some(UadList::All);
+        }
         // Keep the previous selection, then prefer the owner among the discovered users.
         let preferred = self.selected_user.map_or(0, |user| user.id);
         self.selected_user = selected_device
@@ -1080,8 +1216,12 @@ impl List {
             .filter(|u| u.index < self.phone_packages.len())
             .min_by_key(|u| (u.id != preferred, u.id != 0))
             .copied();
-
         Self::filter_package_lists(self);
+        self.all_selected = keep_filters
+            && !self.filtered_packages.is_empty()
+            && self.filtered_packages.iter().all(|&i| {
+                self.phone_packages[self.selected_user.unwrap_or_default().index][i].selected
+            });
         self.loading_state = LoadingState::Ready;
         Task::none()
     }
@@ -2065,11 +2205,41 @@ mod tests {
     }
 
     #[test]
+    fn reread_preserves_filters_and_eligible_selections() {
+        let mut view = view_with_selection();
+        let phone = Phone {
+            adb_id: "A".into(),
+            ..two_users()
+        };
+        view.loaded_serial = Some(phone.adb_id.clone());
+        view.selected_list = Some(UadList::Misc);
+        view.reread_packages = true;
+        assert_eq!(view.refresh_if_needed(&phone).units(), 1);
+
+        let mut fresh = view.phone_packages.clone();
+        // Multi-user mode was enabled in Settings while the read was in flight.
+        view.select_for_all_users(&phone.user_list, false);
+        for row in &mut fresh[0] {
+            row.selected = false;
+        }
+        // One selected package moved, and the other now requires expert mode.
+        fresh[0].swap(0, 1);
+        fresh[0][2].removal = Removal::Unsafe;
+        let _ = view.on_apply_filters("A", fresh.into_iter().map(Ok).collect(), &phone, false);
+        assert_eq!(view.selected_packages, [(0, 0), (1, 1), (1, 2)]);
+        assert!(view.phone_packages[0][0].selected);
+        assert!(!view.phone_packages[0][2].selected);
+        assert_eq!(view.selected_removal, Some(Removal::All));
+        assert_eq!(view.selected_package_state, Some(PackageState::All));
+        assert_eq!(view.selected_list, Some(UadList::Misc));
+    }
+
+    #[test]
     fn reloading_the_packages_resets_the_selection_and_the_user() {
         let mut view = view_with_selection();
         // The work profile is displayed, and the new device has a single user.
         view.selected_user = Some(two_users().user_list[1]);
-        let _ = view.on_apply_filters("", vec![Ok(vec![])], &two_users());
+        let _ = view.on_apply_filters("", vec![Ok(vec![])], &two_users(), false);
         assert_eq!(view.selected_packages, []);
         assert_eq!(view.selected_user, Some(User::default()));
     }
@@ -2082,10 +2252,10 @@ mod tests {
             user.index = index;
         }
         let mut view = List::default();
-        let _ = view.on_apply_filters("", vec![Ok(vec![]), Ok(vec![])], &phone);
+        let _ = view.on_apply_filters("", vec![Ok(vec![]), Ok(vec![])], &phone, false);
         assert_eq!(view.selected_user, Some(phone.user_list[1])); // owner at index 1
         phone.user_list.truncate(1);
-        let _ = view.on_apply_filters("", vec![Ok(vec![])], &phone);
+        let _ = view.on_apply_filters("", vec![Ok(vec![])], &phone, false);
         assert_eq!(view.selected_user, Some(phone.user_list[0])); // only user 10 remains
     }
 
@@ -2093,7 +2263,7 @@ mod tests {
     fn packages_of_another_device_are_not_displayed() {
         let mut view = view_with_selection();
         // These packages finished loading after another device was selected.
-        let _ = view.on_apply_filters("previous-device", vec![Ok(vec![])], &two_users());
+        let _ = view.on_apply_filters("previous-device", vec![Ok(vec![])], &two_users(), false);
         assert_eq!(view.phone_packages[0].len(), 3);
         assert_eq!(view.selected_packages, [(0, 1), (0, 2)]);
     }
@@ -2148,7 +2318,10 @@ mod tests {
             ..two_users()
         };
         let _ = view.on_verify_and_fallback_finished(unverified.clone(), &other, false);
+        assert!(!view.reread_packages);
         let _ = view.on_verify_and_fallback_finished(refused, &two_users(), false);
+        // A failed command may have changed the phone before ADB lost the reply.
+        assert!(view.reread_packages);
         let _ = view.on_verify_and_fallback_finished(unverified, &two_users(), false);
 
         assert_eq!(view.fallback_notifications, ["unverified", "unverified"]);
@@ -2157,7 +2330,7 @@ mod tests {
         assert_eq!(view.selected_packages, [(0, 2)]);
 
         // They are still listed once the packages of the other device are loaded.
-        let _ = view.on_apply_filters("other", vec![Ok(vec![]), Ok(vec![])], &other);
+        let _ = view.on_apply_filters("other", vec![Ok(vec![]), Ok(vec![])], &other, false);
         assert_eq!(view.fallback_notifications.len(), 2);
     }
 
@@ -2182,6 +2355,7 @@ mod tests {
         view.export_modal = Some("selection.txt".into());
         let _ = view.on_modal_hide();
         let _ = view.on_modal_hide();
+        view.reset_inventory();
         assert!(view.error_modal.is_some());
         let _ = view.on_modal_hide();
         assert!(view.error_modal.is_none());
@@ -2234,6 +2408,95 @@ mod tests {
     }
 
     #[test]
+    fn changing_disable_mode_cannot_turn_a_refusal_into_an_uninstall_retry() {
+        let phone = Phone {
+            adb_id: "A".into(),
+            ..two_users()
+        };
+        for mode_at_refusal in [true, false] {
+            let mut view = view_with_selection();
+            view.loaded_serial = Some(phone.adb_id.clone());
+            view.select_for_all_users(&phone.user_list, false);
+            let mut result = finished(&view, (1, 1));
+            result.info.device = phone.clone();
+            result.info.wanted_state = PackageState::Disabled;
+            result.ran = false;
+            result.new_state = None;
+            let mut fresh = view.phone_packages.clone();
+            for row in fresh.iter_mut().flatten() {
+                row.selected = false;
+            }
+            let _ = view.on_verify_and_fallback_finished(result, &phone, mode_at_refusal);
+            assert_eq!(view.phone_packages[1][1].selected, mode_at_refusal);
+            let _ = view.on_apply_filters("A", fresh.into_iter().map(Ok).collect(), &phone, false);
+            view.deselect_changed_retries(false);
+            assert!(!view.phone_packages[1][1].selected);
+            assert!(!view.selected_packages.contains(&(1, 1)));
+            assert!(view.selected_packages.contains(&(1, 2)));
+        }
+    }
+
+    #[test]
+    fn a_late_definitions_update_invalidates_rows_from_the_cache() {
+        let mut view = view_with_selection();
+        let mut state = UadListState::Downloading;
+        let mut settings = Settings::default();
+        let mut phone = Phone {
+            adb_id: "B".into(),
+            ..two_users()
+        };
+        let _ = view.load_uad_list(true, &phone);
+        let id = view.load_id;
+        // The selected phone has already loaded rows from the cached definitions.
+        view.load_id += 1;
+        view.loaded_serial = Some(phone.adb_id.clone());
+        view.phone_packages[0][1].description = "Old safety advice".into();
+        let _ = view.on_list_row(1, &RowMessage::PackagePressed, &settings, &mut phone);
+        assert!(
+            view.description_content
+                .text()
+                .contains("Old safety advice")
+        );
+        let late = Message::LoadPhonePackages(id, (PackageHashMap::new(), UadListState::Done));
+        assert_eq!(
+            view.update(&mut settings, &mut phone, &mut state, late)
+                .units(),
+            1
+        );
+        assert_eq!(state, UadListState::Done);
+        assert_eq!(view.selected_packages, [(0, 1), (0, 2)]);
+        assert!(!view.inventory_current(&phone));
+        let action = Message::List(1, RowMessage::ActionPressed);
+        assert_eq!(
+            view.update(&mut settings, &mut phone, &mut state, action.clone())
+                .units(),
+            0
+        );
+
+        let mut fresh = view.phone_packages.clone();
+        fresh[0][1].removal = Removal::Unsafe;
+        for row in fresh.iter_mut().flatten() {
+            row.selected = false;
+        }
+        let _ = view.on_apply_filters("B", fresh.into_iter().map(Ok).collect(), &phone, false);
+        assert_eq!(view.description_content.text().trim(), "");
+        assert_eq!(view.selected_packages, [(0, 2)]);
+        assert_eq!(
+            view.update(&mut settings, &mut phone, &mut state, action)
+                .units(),
+            0
+        );
+
+        // An older download ending after it does not replace it.
+        let older = Message::LoadPhonePackages(
+            view.load_id + 1,
+            (PackageHashMap::new(), UadListState::Failed),
+        );
+        let _ = view.update(&mut settings, &mut two_users(), &mut state, older);
+        assert_eq!(state, UadListState::Done);
+    }
+
+    #[test]
     fn actions_only_watch_the_users_they_leave_alone() {
         let view = view_with_selection();
         let watched = |multi_user_mode| -> Vec<Vec<u16>> {
@@ -2253,5 +2516,75 @@ mod tests {
         assert_eq!(watched(false), [[0, 10]]);
         // Both are uninstalled on purpose: neither is a surprise for the other.
         assert_eq!(watched(true), [vec![0], vec![10]]);
+    }
+
+    #[test]
+    fn discovery_keeps_action_messages_received_since_refresh_started() {
+        let mut view = view_with_selection();
+        let phone = two_users();
+        let mut action = finished(&view, (0, 1));
+        action.notification = Some("Retry failed".into());
+        view.fallback_notifications.push("Old warning".into());
+
+        view.reset_inventory();
+        let _ = view.on_verify_and_fallback_finished(action, &phone, false);
+        let _ = view.load_uad_list(true, &phone);
+        let _ = view.on_apply_filters("", vec![Ok(vec![])], &phone, false);
+        assert_eq!(view.fallback_notifications, ["Retry failed"]);
+    }
+
+    #[test]
+    fn an_obsolete_read_waits_for_the_rest_of_the_batch() {
+        let mut view = view_with_selection();
+        let phone = Phone {
+            adb_id: "A".into(),
+            ..two_users()
+        };
+        let stale: Vec<_> = view.phone_packages.clone().into_iter().map(Ok).collect();
+        view.pending_actions.insert(phone.adb_id.clone(), 2);
+        for index in [1, 2] {
+            let mut result = finished(&view, (0, index));
+            result.info.device = phone.clone();
+            let task = view.on_verify_and_fallback_finished(result, &phone, false);
+            if index == 1 {
+                assert_eq!(task.units(), 0);
+                assert_eq!(
+                    view.on_apply_filters("A", stale.clone(), &phone, false)
+                        .units(),
+                    0
+                );
+                assert_eq!(view.phone_packages[0][1].state, PackageState::Uninstalled);
+                assert!(!view.inventory_current(&phone));
+            } else {
+                assert_eq!(task.units(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn packages_are_read_again_when_an_action_finished_during_their_load() {
+        let mut view = view_with_selection();
+        let mut state = UadListState::Done;
+        let mut settings = Settings::default();
+        let mut phone = two_users();
+        let action = finished(&view, (0, 1));
+        let read_before_the_action: Vec<_> =
+            view.phone_packages.clone().into_iter().map(Ok).collect();
+
+        // The device is refreshed, and the action finishes while its packages are read.
+        view.reset_inventory();
+        let load =
+            Message::LoadPhonePackages(view.load_id, (PackageHashMap::new(), UadListState::Done));
+        let _ = view.update(&mut settings, &mut phone, &mut state, load);
+        let _ = view.on_verify_and_fallback_finished(action, &phone, false);
+
+        // What was read is dropped for a new read.
+        let mut loaded = |packages| {
+            let message = Message::ApplyFilters(view.load_id, String::new(), packages);
+            let task = view.update(&mut settings, &mut phone, &mut state, message);
+            (task.units(), view.phone_packages.len())
+        };
+        assert_eq!(loaded(read_before_the_action.clone()), (1, 0));
+        assert_eq!(loaded(read_before_the_action), (0, 2));
     }
 }
