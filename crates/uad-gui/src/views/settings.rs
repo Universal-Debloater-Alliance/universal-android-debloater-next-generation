@@ -16,8 +16,8 @@ use std::path::PathBuf;
 use uad_core::{
     config::{BackupSettings, Config, DeviceSettings, GeneralSettings},
     save::{
-        backup_phone, list_available_backup_user, list_available_backups, restore_backup,
-        validate_backup_inventory,
+        backup_device, device_backup_dir, list_available_backup_user, list_available_backups,
+        restore_backup,
     },
     sync::{
         AdbError, CorePackage, Phone, User, get_android_sdk, run_adb_shell_action,
@@ -62,7 +62,7 @@ pub enum Message {
     BackupDevice,
     RestoreDevice,
     RestoringDevice(Result<PackageInfo, AdbError>),
-    DeviceBackedUp(Result<bool, String>),
+    DeviceBackedUp(String, Result<PathBuf, String>),
     ChooseBackUpFolder,
     FolderChosen(Result<PathBuf, Error>),
     ExportPackages,
@@ -74,11 +74,12 @@ impl Settings {
     pub fn update(
         &mut self,
         phone: &Phone,
-        packages: &[Vec<PackageRow>],
+        apps: &AppsView,
         nb_running_async_adb_commands: &mut u32,
         msg: Message,
         selected_user: Option<User>,
     ) -> Task<Message> {
+        let packages = &apps.phone_packages;
         match msg {
             Message::ModalHide => self.handle_modal_hide(),
             Message::ExpertMode(toggled) => self.handle_expert_mode(phone, toggled),
@@ -88,8 +89,10 @@ impl Settings {
             Message::UrlPressed(url) => Self::handle_url_pressed(url),
             Message::LoadDeviceSettings => self.handle_load_device_settings(phone),
             Message::BackupSelected(d_path) => self.handle_backup_selected(d_path),
-            Message::BackupDevice => self.handle_backup_device(phone, packages),
-            Message::DeviceBackedUp(result) => self.handle_device_backed_up(phone, result),
+            Message::BackupDevice => self.handle_backup_device(phone, apps),
+            Message::DeviceBackedUp(serial, result) => {
+                self.handle_device_backed_up(phone, &serial, result)
+            }
             Message::RestoreDevice => {
                 self.handle_restore_device(phone, packages, nb_running_async_adb_commands)
             }
@@ -151,7 +154,10 @@ impl Settings {
     }
 
     fn load_device_settings(&mut self, phone: &Phone) {
-        let backups = list_available_backups(&self.general.backup_folder.join(&phone.adb_id));
+        let backups = list_available_backups(&device_backup_dir(
+            &self.general.backup_folder,
+            &phone.adb_id,
+        ));
         let backup = BackupSettings {
             backups: backups.clone(),
             selected: backups.first().cloned(),
@@ -187,40 +193,34 @@ impl Settings {
         Task::none()
     }
 
-    fn handle_backup_device(
-        &mut self,
-        phone: &Phone,
-        packages: &[Vec<PackageRow>],
-    ) -> Task<Message> {
-        let core_packages: Vec<Vec<_>> = packages
-            .iter()
-            .map(|user_packages| user_packages.iter().map(CorePackage::from).collect())
-            .collect();
-        // Avoid capturing &self and &phone in the future; clone owned data first.
-        let user_list = phone.user_list.clone();
-        let device_id = self.device.device_id.clone();
-        let packages_owned = core_packages;
-        Task::perform(
-            async move { backup_phone(user_list, device_id, &packages_owned) },
-            Message::DeviceBackedUp,
-        )
+    fn handle_backup_device(&self, phone: &Phone, apps: &AppsView) -> Task<Message> {
+        let phone = phone.clone();
+        let definitions = apps.uad_lists.clone();
+        let dir = self.general.backup_folder.clone();
+        Task::future(async move {
+            let result = backup_device(&dir, &phone, &definitions);
+            Message::DeviceBackedUp(phone.adb_id, result)
+        })
     }
 
     fn handle_device_backed_up(
         &mut self,
         phone: &Phone,
-        result: Result<bool, String>,
+        serial: &str,
+        result: Result<PathBuf, String>,
     ) -> Task<Message> {
         match result {
-            Ok(_) => {
-                info!("[BACKUP] Backup successfully created");
-                self.device.backup.backups =
-                    list_available_backups(&self.general.backup_folder.join(phone.adb_id.clone()));
-                self.device.backup.selected = self.device.backup.backups.first().cloned();
+            Ok(path) if phone.adb_id == serial => {
+                let files =
+                    list_available_backups(&device_backup_dir(&self.general.backup_folder, serial));
+                let written = DisplayablePath { path };
+                if files.contains(&written) {
+                    self.device.backup.selected = Some(written);
+                }
+                self.device.backup.backups = files;
             }
-            Err(err) => {
-                error!("[BACKUP FAILED] Backup creation failed: {err:?}");
-            }
+            Ok(_) => (),
+            Err(error) => error!("[BACKUP FAILED] Backup creation failed for {serial}: {error}"),
         }
         Task::none()
     }
@@ -574,18 +574,9 @@ impl Settings {
         )
         .padding(6);
 
-        let backup_error =
-            validate_backup_inventory(&phone.user_list, &apps_view.phone_packages).err();
         let backup_btn = button_primary(text("Backup").align_x(alignment::Horizontal::Center))
-            .on_press_maybe(backup_error.is_none().then_some(Message::BackupDevice))
+            .on_press(Message::BackupDevice)
             .width(77);
-        let backup_description = backup_error.map_or_else(
-            || text("Backup the current state of the phone"),
-            |error| {
-                text(format!("{error}. Refresh the device and try again."))
-                    .style(style::Text::Danger)
-            },
-        );
 
         let restore_btn = |enabled| {
             if enabled {
@@ -608,7 +599,7 @@ impl Settings {
             button_primary("Open backup directory")
         } else {
             button_primary("Open backup directory").on_press(Message::UrlPressed(
-                self.general.backup_folder.join(phone.adb_id.clone()),
+                device_backup_dir(&self.general.backup_folder, &phone.adb_id),
             ))
         };
 
@@ -616,7 +607,7 @@ impl Settings {
 
         let backup_row = row![
             backup_btn,
-            backup_description,
+            "Backup the current state of the phone",
             Space::new().width(Length::Fill).height(Length::Shrink),
             locate_backup_btn,
         ]

@@ -1,10 +1,12 @@
-use crate::config::{Config, DeviceSettings};
-use crate::sync::{CorePackage, Phone, User, apply_pkg_state_commands};
-use crate::utils::DisplayablePath;
+use crate::config::DeviceSettings;
+use crate::sync::{CorePackage, Phone, User, apply_pkg_state_commands, profile_access_denied};
+use crate::uad_lists::PackageHashMap;
+use crate::utils::{DisplayablePath, try_fetch_packages};
 use log::{error, info, warn};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
 };
 
@@ -20,59 +22,108 @@ pub struct UserBackup {
     pub packages: Vec<CorePackage>,
 }
 
-/// A snapshot needs an inventory for every readable profile.
-pub fn validate_backup_inventory<T>(
-    users: &[User],
-    phone_packages: &[Vec<T>],
-) -> Result<(), String> {
-    if users.is_empty() {
-        return Err("No user was found on the device".into());
-    }
-    for user in users {
-        user.packages(phone_packages)?;
-    }
-    Ok(())
+/// Folder holding the backups of one device.
+#[must_use]
+pub fn device_backup_dir(backup_dir: &Path, device_id: &str) -> PathBuf {
+    // Wireless serials such as `192.168.1.5:5555` are not valid file names on Windows.
+    let invalid: &[char] = if cfg!(windows) {
+        &['<', '>', ':', '"', '/', '\\', '|', '?', '*']
+    } else {
+        &['/']
+    };
+    backup_dir.join(device_id.replace(invalid, "_"))
+}
+
+/// Read each profile from the device before saving the snapshot.
+pub fn backup_device(
+    backup_dir: &Path,
+    phone: &Phone,
+    definitions: &PackageHashMap,
+) -> Result<PathBuf, String> {
+    backup_device_and_refresh_users(backup_dir, &mut phone.clone(), definitions)
+}
+
+/// Also return the discovered profiles to the GUI for its next inventory read.
+pub fn backup_device_and_refresh_users(
+    backup_dir: &Path,
+    phone: &mut Phone,
+    definitions: &PackageHashMap,
+) -> Result<PathBuf, String> {
+    phone.refresh_users()?;
+    write_backup(
+        backup_dir,
+        phone.user_list.iter().copied(),
+        phone.adb_id.clone(),
+        |user| {
+            let user_id = phone.package_user_id(user.id)?;
+            match try_fetch_packages(definitions, &phone.adb_id, user_id) {
+                Ok(packages) => Ok(packages),
+                Err(error) if user.protected && profile_access_denied(&error) => Ok(Vec::new()),
+                Err(error) => Err(format!("Could not read {user}: {error}")),
+            }
+        },
+    )
 }
 
 /// Save the package states of every user.
 pub fn backup_phone(
+    backup_dir: &Path,
     users: Vec<User>,
     device_id: String,
     phone_packages: &[Vec<CorePackage>],
-) -> Result<bool, String> {
-    validate_backup_inventory(&users, phone_packages)?;
+) -> Result<PathBuf, String> {
+    write_backup(backup_dir, users, device_id, |user| {
+        user.packages(phone_packages).map(<[_]>::to_vec)
+    })
+}
 
+fn write_backup(
+    backup_dir: &Path,
+    users: impl IntoIterator<Item = User>,
+    device_id: String,
+    read_packages: impl Fn(User) -> Result<Vec<CorePackage>, String>,
+) -> Result<PathBuf, String> {
+    let backup_path = device_backup_dir(backup_dir, &device_id);
     let mut backup = PhoneBackup {
-        device_id: device_id.clone(),
+        device_id,
         ..PhoneBackup::default()
     };
 
     for user in users {
+        let packages = read_packages(user)?;
+        if packages.is_empty() && !user.protected {
+            return Err(format!("The packages of {user} could not be read"));
+        }
         backup.users.push(UserBackup {
             id: user.id,
-            packages: phone_packages[user.index].clone(),
+            packages,
         });
     }
 
-    match serde_json::to_string_pretty(&backup) {
-        Ok(json) => {
-            let backup_dir: PathBuf = Config::load_configuration_file().general.backup_folder;
-            let backup_path = &*backup_dir.join(device_id);
-
-            if let Err(e) = fs::create_dir_all(backup_path) {
-                error!("BACKUP: could not create backup dir: {e}");
-                return Err(e.to_string());
+    if backup.users.is_empty() {
+        return Err("No user was found on the device".to_string());
+    }
+    let json = serde_json::to_string_pretty(&backup).map_err(|error| error.to_string())?;
+    fs::create_dir_all(&backup_path).map_err(|error| error.to_string())?;
+    let timestamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
+    let mut path = backup_path.join(format!("{timestamp}.json"));
+    let mut suffix = 1;
+    loop {
+        match fs::File::create_new(&path) {
+            Ok(mut file) => {
+                if let Err(error) = file.write_all(json.as_bytes()) {
+                    drop(file);
+                    let _ = fs::remove_file(&path);
+                    return Err(error.to_string());
+                }
+                return Ok(path);
             }
-
-            let backup_filename =
-                format!("{}.json", chrono::Local::now().format("%Y-%m-%d_%H-%M-%S"));
-
-            match fs::write(backup_path.join(backup_filename), json) {
-                Ok(()) => Ok(true),
-                Err(err) => Err(err.to_string()),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                path = backup_path.join(format!("{timestamp}-{suffix}.json"));
+                suffix += 1;
             }
+            Err(error) => return Err(error.to_string()),
         }
-        Err(err) => Err(err.to_string()),
     }
 }
 
@@ -294,38 +345,50 @@ mod tests {
         assert!(restore_backup(&Phone::default(), &[], &settings).is_err());
         assert!(restore_backup(&Phone::default(), &[], &DeviceSettings::default()).is_err());
     }
+    #[test]
+    fn backup_is_saved_in_the_device_folder() {
+        let dir = tempdir().unwrap();
+        let serial = "192.168.1.5:5555";
+        let users = vec![User::default()];
+        let packages = vec![vec![package("com.example.app", PackageState::Enabled)]];
+
+        assert!(backup_phone(dir.path(), users.clone(), serial.to_string(), &[]).is_err());
+        assert!(backup_phone(dir.path(), vec![], serial.to_string(), &packages).is_err());
+        // The packages of the user could not be read.
+        assert!(backup_phone(dir.path(), users.clone(), serial.to_string(), &[vec![]]).is_err());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+
+        let written = backup_phone(dir.path(), users, serial.to_string(), &packages).unwrap();
+        let backups = list_available_backups(&device_backup_dir(dir.path(), serial));
+        assert_eq!(backups.len(), 1);
+        assert_eq!(backups[0].path, written);
+        let saved: PhoneBackup =
+            serde_json::from_slice(&fs::read(&backups[0].path).unwrap()).unwrap();
+        assert_eq!(saved.device_id, serial);
+        assert_eq!(saved.users[0].packages, packages[0]);
+    }
 
     #[test]
-    fn backup_rejects_unreadable_profiles() {
-        let owner = User::default();
-        let work = User {
-            id: 10,
-            index: 1,
-            protected: false,
-        };
-        let serial = "unreadable-profile-test".to_string();
-        let owner_packages = vec![package("com.example.app", PackageState::Enabled)];
-        let inventory = vec![owner_packages.clone(), vec![]];
-        assert_eq!(
-            backup_phone(vec![owner, work], serial.clone(), &inventory),
-            Err("The packages of user 10 could not be read".into())
-        );
-        assert_eq!(
-            backup_phone(vec![owner, work], serial.clone(), &[owner_packages]),
-            Err("No package list loaded for user 10".into())
-        );
-        assert_eq!(
-            backup_phone(vec![], serial, &inventory),
-            Err("No user was found on the device".into())
-        );
-
-        let protected_work = User {
-            protected: true,
-            ..work
-        };
-        assert_eq!(
-            validate_backup_inventory(&[owner, protected_work], &inventory),
-            Ok(())
-        );
+    fn each_backup_keeps_its_own_snapshot() {
+        let dir = tempdir().unwrap();
+        let mut snapshots = Vec::new();
+        for state in [
+            PackageState::Enabled,
+            PackageState::Disabled,
+            PackageState::Uninstalled,
+        ] {
+            let path = backup_phone(
+                dir.path(),
+                vec![User::default()],
+                "phone".into(),
+                &[vec![package("com.example.app", state)]],
+            )
+            .unwrap();
+            snapshots.push((path, state));
+        }
+        for (path, state) in snapshots {
+            let saved: PhoneBackup = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            assert_eq!(saved.users[0].packages[0].state, state);
+        }
     }
 }
