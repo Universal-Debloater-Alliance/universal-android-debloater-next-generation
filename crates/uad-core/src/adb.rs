@@ -107,25 +107,7 @@ impl ACommand {
     /// - "device"
     pub fn devices(mut self) -> Result<Vec<(String, String)>, String> {
         self.0.arg("devices");
-        Ok(self
-            .run()?
-            .lines()
-            .skip(1) // header
-            .map(|dev_stat| {
-                let tab_idx = dev_stat
-                    // OS-specific?
-                    .find('\t')
-                    // True on Linux,
-                    // no matter if ADB is piped or connected to terminal
-                    .expect("There must be 1 tab after serial");
-                (
-                    // serial
-                    dev_stat[..tab_idx].to_string(),
-                    // status
-                    dev_stat[(tab_idx + 1)..].to_string(),
-                )
-            })
-            .collect())
+        Ok(parse_devices(&self.run()?))
     }
 
     /// `version` sub-command
@@ -386,57 +368,41 @@ impl PmCommand {
     /// - <https://stackoverflow.com/questions/37495126/android-get-list-of-users-and-profile-name>
     pub fn list_users(mut self) -> Result<Box<[UserInfo]>, String> {
         self.0.0.0.args(["list", "users"]);
-        Ok(self
-            .0
-            .0
-            .run()?
-            .lines()
-            .skip(1) // omit header
-            .map(|ln| {
-                // this could be optimized by making more API-stability assumptions
-                let ln = ln.trim_ascii_start();
-                let ln = ln.strip_prefix("UserInfo").unwrap_or(ln).trim_ascii_start();
-                let ln = ln.strip_prefix('{').unwrap_or(ln).trim_ascii();
-                //let run;
-                let ln = if let Some(l) = ln.strip_suffix("running") {
-                    //run = true;
-                    l.trim_ascii_end()
-                } else {
-                    //run = false;
-                    ln
-                };
-                let ln = ln.strip_suffix('}').unwrap_or(ln).trim_ascii_end();
-                // https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/java/android/content/pm/UserInfo.java
-                // The format looks stable today, but google may change it in future Android versions
-                // (and very old Androids might differ). Keep parsing defensive.
-                // Expected shape: "UserInfo{<id>:<name>:<flags>}[ running]"
-
-                let mut comps = ln.split(':');
-
-                let id = comps
-                    .next()
-                    .expect("There must be at least 1 ':'-separated component")
-                    .parse()
-                    .expect("string assumed to be UID numeral");
-                //let name = comps
-                //    .next()
-                //    .expect("There must be at least 2 ':'-separated components. 2nd is user-name");
-                //let flags = u32::from_str_radix(
-                //    comps.next().expect(
-                //        "There must be at least 3 ':'-separated components. 3rd is user bit-flags",
-                //    ),
-                //    16,
-                //)
-                //.expect("string assumed to be hexadecimal bit-flags");
-                UserInfo {
-                    id,
-                    //name: name.into(),
-                    //flags,
-                    //running: run,
-                }
-            })
-            .collect())
+        Ok(parse_users(&self.0.0.run()?))
     }
+}
+
+/// Parse the output of `adb devices` into `(serial, status)` pairs.
+///
+/// Lines without a tab (the header, or `* daemon ...` notices that ADB prints
+/// when it has to start its server) are not device entries, so they're ignored.
+fn parse_devices(output: &str) -> Vec<(String, String)> {
+    output
+        .lines()
+        .filter_map(|dev_stat| dev_stat.split_once('\t'))
+        .map(|(serial, status)| (serial.to_string(), status.trim_end().to_string()))
+        .collect()
+}
+
+/// Parse the output of `pm list users`.
+///
+/// The format looks stable today, but google may change it in future Android versions
+/// (and very old Androids might differ), so unrecognized lines are skipped instead of panicking.
+/// Expected shape: `UserInfo{<id>:<name>:<flags>}[ running]`, after a `Users:` header.
+///
+/// <https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/java/android/content/pm/UserInfo.java>
+fn parse_users(output: &str) -> Box<[UserInfo]> {
+    output.lines().filter_map(parse_user_line).collect()
+}
+
+fn parse_user_line(ln: &str) -> Option<UserInfo> {
+    let ln = ln.trim_ascii_start();
+    let ln = ln.strip_prefix("UserInfo")?.trim_ascii_start();
+    let ln = ln.strip_prefix('{')?.trim_ascii();
+    let ln = ln.strip_suffix("running").map_or(ln, <str>::trim_ascii_end);
+    let ln = ln.strip_suffix('}').unwrap_or(ln).trim_ascii_end();
+    let id = ln.split(':').next()?.parse().ok()?;
+    Some(UserInfo { id })
 }
 
 /// Mirror of AOSP `UserInfo` Java Class, with an extra field
@@ -465,6 +431,47 @@ impl UserInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn devices_ignores_header_and_daemon_notices() {
+        let output = "* daemon not running; starting now at tcp:5037\n\
+                      * daemon started successfully\n\
+                      List of devices attached\n\
+                      emulator-5554\tdevice\n\
+                      R58M123ABC\tunauthorized";
+        assert_eq!(
+            parse_devices(output),
+            [
+                ("emulator-5554".to_string(), "device".to_string()),
+                ("R58M123ABC".to_string(), "unauthorized".to_string())
+            ]
+        );
+    }
+
+    #[test]
+    fn devices_crlf_and_empty() {
+        let output = "List of devices attached\r\nabc123\toffline\r\n";
+        assert_eq!(
+            parse_devices(output),
+            [("abc123".to_string(), "offline".to_string())]
+        );
+        assert_eq!(parse_devices("List of devices attached"), Vec::new());
+        assert_eq!(parse_devices(""), Vec::new());
+    }
+
+    #[test]
+    fn users_parsed_and_unknown_lines_skipped() {
+        let output = "Users:\n\
+                      \tUserInfo{0:Owner:c13} running\n\
+                      \tUserInfo{10:Work profile:1030}\n\
+                      \tUserInfo{11:Second:2}\n\
+                      \tsomething unexpected\n\
+                      \tUserInfo{x:Broken:0}\n\
+                      \tUserInfo{}\n";
+        let ids: Vec<u16> = parse_users(output).iter().map(UserInfo::get_id).collect();
+        assert_eq!(ids, [0, 10, 11]);
+        assert!(parse_users("").is_empty());
+    }
 
     #[test]
     fn package_list_lf_and_crlf() {

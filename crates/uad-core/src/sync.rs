@@ -265,9 +265,13 @@ pub fn get_android_sdk(device_serial: &str) -> u8 {
     AdbCommand::new()
         .shell(device_serial)
         .getprop("ro.build.version.sdk")
-        .map_or(0, |sdk| {
-            sdk.parse().expect("SDK version numeral must be valid")
-        })
+        .map_or(0, |sdk| parse_android_sdk(&sdk))
+}
+
+/// Missing or non-numeric properties (`getprop` exits successfully with empty output
+/// for unknown keys) fall back to 0, as documented on [`get_android_sdk`].
+fn parse_android_sdk(prop: &str) -> u8 {
+    prop.trim().parse().unwrap_or(0)
 }
 
 /// Capture the current state of a package across all non-protected users.
@@ -658,5 +662,23 @@ pub fn attempt_fallback(
         _ => Err(format!(
             "No fallback available for wanted state {wanted_state:?} and actual state {actual_state:?}"
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_android_sdk;
+
+    #[test]
+    fn android_sdk_valid() {
+        assert_eq!(parse_android_sdk("34"), 34);
+        assert_eq!(parse_android_sdk("34\r\n"), 34);
+    }
+
+    #[test]
+    fn android_sdk_missing_or_garbage_is_zero() {
+        for prop in ["", "  ", "unknown", "-1", "999", "34.5"] {
+            assert_eq!(parse_android_sdk(prop), 0, "{prop:?}");
+        }
     }
 }
