@@ -7234,11 +7234,11 @@
   },
   "com.samsung.android.app.aodservice": {
     "list": "Oem",
-    "description": "Always On Display\nNOTE: This package handles the clock on the lockscreen, in addition to the AOD functionality.\nWhen enabled in settings it shows clock and notifications when you raise the phone or touch the screen.\nThis is basically a lower-power lock-screen. It could in theory reduce power draw if you check notifications/clock often as OLED screens draw minimal power showing a mostly black screen(black = pixel off), but in practice the number of times you'll unintentionally trigger it will likely eat up any potential power savings and more. And if your device doesn't have an OLED screen this will draw way more power.\nMost of these power savings could be applied to your standard lock-screen simply by making your background image completely black.",
+    "description": "Always On Display\nNOTE: This package handles the clock on the lockscreen, in addition to the AOD functionality.\nWhen enabled in settings it shows clock and notifications when you raise the phone or touch the screen.\nThis is basically a lower-power lock-screen. It could in theory reduce power draw if you check notifications/clock often as OLED screens draw minimal power showing a mostly black screen(black = pixel off), but in practice the number of times you'll unintentionally trigger it will likely eat up any potential power savings and more. And if your device doesn't have an OLED screen this will draw way more power.\nMost of these power savings could be applied to your standard lock-screen simply by making your background image completely black.\nWARNING (One UI 8 / Android 16, measured on a Galaxy A24): removing this package makes `com.android.systemui` crash on lockscreen unload with `SecurityException: Permission Denial: getIntentSender() from uid ... is not allowed to send as package com.samsung.android.app.aodservice` (facewidget plugin), and Settings > Now Bar crashes with `ActivityNotFoundException: com.samsung.settings.FaceWidgetNowBarSettings`.\nRestore with `pm install-existing --user 0 com.samsung.android.app.aodservice` if SystemUI starts crashing.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
-    "removal": "Advanced"
+    "removal": "Expert"
   },
   "com.samsung.android.app.galaxyfinder": {
     "list": "Oem",
@@ -43409,6 +43409,46 @@
   "ro.orange.tvlive": {
     "list": "Carrier",
     "description": "OrangeTV Go\nPreloaded on devices sold by Orange Romania.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "com.samsung.android.settingshelper": {
+    "list": "Oem",
+    "description": "SHClient - Samsung Settings helper built on the DeepSky SDK (`com.samsung.android.app.sdk.deepsky.contract.search.*`, `deepsky.feedback`).\nProvides search/suggestion data and the manage-storage screen used by the Settings app, and holds privileged permissions such as WRITE_SECURE_SETTINGS.\nRemoving it is not known to bootloop the device, but Settings search and suggestion cards may be affected.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.samsung.android.simagent": {
+    "list": "Oem",
+    "description": "SIM Agent.\nExposes `EntitlementProvider` (carrier/SIM entitlements) and bundles Firebase (`FirebaseInitProvider`), so it can phone home with device and carrier data.\nHandles SIM state changes and VoWiFi/eSIM provisioning checks, and may affect Call & Text on other devices. No UI, no launcher icon.\nVerified on Android 16 (Galaxy A24): removing it breaks nothing in calls, SMS or SIM Manager, but Samsung ecosystem features were not tested.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.samsung.android.intellivoiceservice": {
+    "list": "Oem",
+    "description": "IntelliVoiceService (Samsung) - voice/AI backend for Bixby and Galaxy AI.\nProvides ASR (`com.samsung.bixby.asr.AsrNativeJNI`), speech-to-text/text-to-speech, on-device language packs and translation (`com.samsung.scs.Translator`), plus screen understanding.\nShips roughly 81 MB of on-device models. Safe to remove if you don't use Bixby or Galaxy AI voice features.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "com.samsung.android.visual.cloudcore": {
+    "list": "Oem",
+    "description": "VisualCloudCore - C2PA (Content Credentials) support for Samsung Camera and Gallery.\nContains the C2PA engine (`IDpsC2pa`, `C2paLibV1`/`C2paLibV2`, `libC2paDps.camera.samsung.so`) that signs and verifies content provenance manifests for photos and videos.\nRemoving it breaks content credentials/provenance only; camera and gallery keep working.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.sidia.suframa.notification": {
+    "list": "Carrier",
+    "description": "Suframa notification app, preloaded on Brazilian Samsung firmware and signed by SIDIA (Samsung's Manaus R&D institute).\nShows tax-incentive (Suframa) notices. Around 88 KB, no user-facing function.\nRegional bloat.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
