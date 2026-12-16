@@ -43413,5 +43413,45 @@
     "neededBy": [],
     "labels": [],
     "removal": "Recommended"
+  },
+  "com.oplus.tips": {
+    "list": "Oem",
+    "description": "Tips app preinstalled on OPlus (ColorOS/OxygenOS) devices.\nSafe to remove if you don't need it.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "com.coloros.translate": {
+    "list": "Oem",
+    "description": "ColorOS Translate app.\nSafe to remove if you don't use it. The translation engine is a separate package (com.coloros.translate.engine).",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "wool.match.color.sort.jam.puzzle": {
+    "list": "Misc",
+    "description": "Third-party color sort puzzle game found preinstalled on some devices.\nSafe to remove if you don't play it.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "com.google.android.safetycore": {
+    "list": "Google",
+    "description": "Android System SafetyCore. Provides on-device infrastructure for classifying content, used by features such as Sensitive Content Warnings in Google Messages.\nRemoving it disables those features. Other messaging features are not affected.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.fitbit.FitbitMobile": {
+    "list": "Misc",
+    "description": "Fitbit app.\nSafe to remove if you don't use a Fitbit device or account. Removing it stops syncing with Fitbit devices.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
   }
 }
