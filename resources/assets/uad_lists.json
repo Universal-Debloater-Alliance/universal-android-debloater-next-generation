@@ -22882,8 +22882,8 @@
     "labels": []
   },
   "com.coloros.ocs.opencapabilityservice": {
-    "description": "Security things and something related to Chinese payment",
-    "removal": "Recommended",
+    "description": "Security things and something related to Chinese payment. Also seems to break Live Alerts",
+    "removal": "Advanced",
     "list": "Oem",
     "dependencies": [],
     "neededBy": [],
@@ -28070,8 +28070,8 @@
     "labels": []
   },
   "com.oplus.metis": {
-    "description": "Metis\nUser Behavior Records. Hidden with no activities. Collects data.",
-    "removal": "Recommended",
+    "description": "Metis\nUser Behavior Records. Hidden with no activities. Collects data. Also seems to break Live Alerts",
+    "removal": "Advanced",
     "list": "Oem",
     "dependencies": [],
     "neededBy": [],
