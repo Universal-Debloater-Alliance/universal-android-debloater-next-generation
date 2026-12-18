@@ -4,8 +4,8 @@ use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use uad_core::adb::{ACommand, PmListPacksFlag};
 use uad_core::sync::{
-    CorePackage, Phone, User, apply_pkg_state_commands, get_devices_list, get_package_state,
-    run_adb_shell_action,
+    AdbError, CorePackage, Phone, User, apply_pkg_state_commands, get_devices_list,
+    get_package_state, is_uninstall_root_only, run_adb_shell_action,
 };
 use uad_core::uad_lists::{Package, PackageState, Removal, UadList, load_debloat_lists};
 use uad_core::utils::{matches_search, truncate_description};
@@ -362,6 +362,15 @@ pub fn execute_with_fallback(
     for cmd in commands {
         match run_adb_shell_action(&device.adb_id, cmd.as_str()) {
             Ok(_) => println!("{}✓ {}", indent, cmd),
+            // Android 17 refuses to uninstall system apps without root.
+            // Fall through to verification so the disable fallback runs.
+            Err(AdbError::Generic(e)) if is_uninstall_root_only(&e) => {
+                println!(
+                    "{}⚠ {}: Android 17 needs root to uninstall system apps",
+                    indent, cmd
+                );
+                break;
+            }
             Err(e) => {
                 return Err(format!("{indent}✗ Failed to execute `{cmd}`: {e:?}").into());
             }
@@ -388,12 +397,9 @@ pub fn execute_with_fallback(
         );
 
         // Attempt fallback
-        if let Ok(fallback_action) =
-            uad_core::sync::attempt_fallback(core_pkg, target_state, actual_state, user, device)
-        {
-            println!("{}↻ Fallback: {}", indent, fallback_action);
-        } else {
-            println!("{}✗ No fallback available", indent);
+        match uad_core::sync::attempt_fallback(core_pkg, target_state, actual_state, user, device) {
+            Ok(fallback_action) => println!("{}↻ Fallback: {}", indent, fallback_action),
+            Err(e) => println!("{}✗ Fallback failed: {}", indent, e),
         }
     }
 
