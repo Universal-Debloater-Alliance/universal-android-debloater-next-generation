@@ -4403,11 +4403,11 @@
   },
   "com.motorola.timeweatherwidget": {
     "list": "Oem",
-    "description": "Provides time/weather widget on the home screen.\nhttps://en.wikipedia.org/wiki/Widget\n",
+    "description": "Moto Widget provides the home-screen time and weather widget. On the Moto G Stylus 2024 running Android 14, removal was reported to crash the Moto Personalize lock screen service.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
-    "removal": "Recommended"
+    "removal": "Advanced"
   },
   "com.motorola.camera2": {
     "list": "Oem",
