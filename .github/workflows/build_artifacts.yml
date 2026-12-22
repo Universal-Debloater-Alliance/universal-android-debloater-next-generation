@@ -12,10 +12,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        build_target: [linux, macos, macos-intel, windows]
+        build_target: [linux, macos, macos-intel, windows, windows-arm64]
         update_feature: [self-update, no-self-update]
         exclude:
           - build_target: windows
+            update_feature: no-self-update
+          - build_target: windows-arm64
             update_feature: no-self-update
         include:
           - build_target: linux
@@ -26,6 +28,8 @@ jobs:
             os: macos-15-intel
           - build_target: windows
             os: windows-2022
+          - build_target: windows-arm64
+            os: windows-11-arm
           - update_feature: self-update
             update_name: "" # we don't want this in the binary filename
           - update_feature: no-self-update
@@ -49,22 +53,22 @@ jobs:
       - name: Building
         run: cargo build --release --locked -p uad-gui --no-default-features --features wgpu,${{ matrix.update_feature }},img
       - name: Renaming binaries [Windows]
-        if: matrix.os == 'windows-2022'
+        if: startsWith(matrix.os, 'windows')
         run: mv target/release/uad-ng.exe uad-ng-${{ matrix.build_target }}.exe
       - name: Renaming binaries [Others]
-        if: matrix.os != 'windows-2022'
+        if: ${{ !startsWith(matrix.os, 'windows') }}
         run: mv target/release/uad-ng uad-ng${{ matrix.update_name }}-${{ matrix.build_target }}
       - name: Tarball Linux/MacOS binary
-        if: matrix.os != 'windows-2022'
+        if: ${{ !startsWith(matrix.os, 'windows') }}
         run: tar -czf uad-ng${{ matrix.update_name }}-${{ matrix.build_target }}{.tar.gz,}
       - name: Install coreutils for macOS
         if: startsWith(matrix.os, 'macos')
         run: brew install coreutils
       - name: Create checksums for binaries and archives [Windows]
-        if: matrix.os == 'windows-2022'
+        if: startsWith(matrix.os, 'windows')
         run: sha256sum uad-ng-${{ matrix.build_target }}.exe | tee uad-ng-${{ matrix.build_target }}.exe-checksum.txt
       - name: Create checksums for binaries and archives [Others]
-        if: matrix.os != 'windows-2022'
+        if: ${{ !startsWith(matrix.os, 'windows') }}
         run: |
           sha256sum uad-ng${{ matrix.update_name }}-${{ matrix.build_target }} | tee uad-ng${{ matrix.update_name }}-${{ matrix.build_target }}-checksum
           sha256sum uad-ng${{ matrix.update_name }}-${{ matrix.build_target }}.tar.gz | tee uad-ng${{ matrix.update_name }}-${{ matrix.build_target }}.tar.gz-checksum
@@ -88,6 +92,8 @@ jobs:
             os: macos-15-intel
           - build_target: windows
             os: windows-2022
+          - build_target: windows-arm64
+            os: windows-11-arm
     steps:
       - uses: actions/checkout@v7
         with:
@@ -107,22 +113,22 @@ jobs:
       - name: Building
         run: cargo build --release --locked -p uad-cli
       - name: Renaming binaries [Windows]
-        if: matrix.os == 'windows-2022'
+        if: startsWith(matrix.os, 'windows')
         run: mv target/release/uad.exe uad-cli-${{ matrix.build_target }}.exe
       - name: Renaming binaries [Others]
-        if: matrix.os != 'windows-2022'
+        if: ${{ !startsWith(matrix.os, 'windows') }}
         run: mv target/release/uad uad-cli-${{ matrix.build_target }}
       - name: Tarball Linux/MacOS binary
-        if: matrix.os != 'windows-2022'
+        if: ${{ !startsWith(matrix.os, 'windows') }}
         run: tar -czf uad-cli-${{ matrix.build_target }}{.tar.gz,}
       - name: Install coreutils for macOS
         if: startsWith(matrix.os, 'macos')
         run: brew install coreutils
       - name: Create checksums for binaries and archives [Windows]
-        if: matrix.os == 'windows-2022'
+        if: startsWith(matrix.os, 'windows')
         run: sha256sum uad-cli-${{ matrix.build_target }}.exe | tee uad-cli-${{ matrix.build_target }}.exe-checksum.txt
       - name: Create checksums for binaries and archives [Others]
-        if: matrix.os != 'windows-2022'
+        if: ${{ !startsWith(matrix.os, 'windows') }}
         run: |
           sha256sum uad-cli-${{ matrix.build_target }} | tee uad-cli-${{ matrix.build_target }}-checksum
           sha256sum uad-cli-${{ matrix.build_target }}.tar.gz | tee uad-cli-${{ matrix.build_target }}.tar.gz-checksum

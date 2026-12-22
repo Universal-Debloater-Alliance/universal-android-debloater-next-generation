@@ -26,12 +26,16 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [ubuntu-22.04, windows-2022, macos-15]
+        os: [ubuntu-22.04, windows-2022, windows-11-arm, macos-15]
         lint: [check, test, clippy, fmt]
         exclude: # https://github.com/community/community/discussions/7835
           - os: windows-2022
             lint: clippy
           - os: windows-2022
+            lint: fmt
+          - os: windows-11-arm
+            lint: clippy
+          - os: windows-11-arm
             lint: fmt
           - os: macos-15
             lint: clippy
@@ -59,8 +63,8 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target
-          key: ${{ runner.os }}-${{ matrix.lint }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: ${{ runner.OS }}-${{ matrix.lint }}-
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.lint }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.OS }}-${{ runner.arch }}-${{ matrix.lint }}-
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy,rustfmt
