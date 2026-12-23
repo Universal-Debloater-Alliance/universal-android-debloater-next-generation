@@ -257,7 +257,7 @@ impl UadGui {
                 self.settings_view
                     .update(
                         &self.selected_device.clone().unwrap_or_default(),
-                        &self.apps_view.phone_packages,
+                        &self.apps_view,
                         &mut self.nb_running_async_adb_commands,
                         msg,
                         self.apps_view.selected_user,
