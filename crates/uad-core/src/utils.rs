@@ -270,22 +270,19 @@ pub fn truncate_description(desc: &str, max_len: usize) -> String {
     }
 }
 
-/// Check if package matches search term (checks name and description)
+/// Check if package matches search term (checks package name, app name and description)
 #[must_use]
-pub fn matches_search(pkg_name: &str, search_term: &str, pkg_description: Option<&str>) -> bool {
+pub fn matches_search(
+    pkg_name: &str,
+    search_term: &str,
+    app_name: Option<&str>,
+    pkg_description: Option<&str>,
+) -> bool {
     let search_lower = search_term.to_lowercase();
-
-    if pkg_name.to_lowercase().contains(&search_lower) {
-        return true;
-    }
-
-    if let Some(description) = pkg_description {
-        if description.to_lowercase().contains(&search_lower) {
-            return true;
-        }
-    }
-
-    false
+    [Some(pkg_name), app_name, pkg_description]
+        .into_iter()
+        .flatten()
+        .any(|text| text.to_lowercase().contains(&search_lower))
 }
 
 #[cfg(test)]

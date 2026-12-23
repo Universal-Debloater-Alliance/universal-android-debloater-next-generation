@@ -25,6 +25,17 @@
             import nixpkgs {
               inherit system;
               overlays = [ rust-overlay.overlays.default ];
+              config = {
+                android_sdk.accept_license = true;
+                allowUnfreePredicate =
+                  pkg:
+                  builtins.elem (lib.getName pkg) [
+                    "android-sdk-build-tools"
+                    "android-sdk-platforms"
+                    "build-tools"
+                    "platforms"
+                  ];
+              };
             }
           )
         );
@@ -72,6 +83,26 @@
         pkgs:
         let
           runtimeLibs = runtimeLibsFor pkgs;
+          hasAndroidSdk = builtins.elem pkgs.stdenv.hostPlatform.system [
+            "x86_64-linux"
+            "aarch64-linux"
+            "aarch64-darwin"
+          ];
+          sdk = pkgs.androidenv.composeAndroidPackages { toolsVersion = null; };
+          platform = lib.head sdk.platforms;
+          buildTools = lib.head sdk.build-tools;
+          android-helper = pkgs.runCommand "uad-helper.dex" {
+            nativeBuildInputs = with pkgs; [
+              jdk_headless
+              kotlin
+            ];
+            env = {
+              KOTLIN_HOME = pkgs.kotlin;
+              ANDROID_JAR = "${platform}/libexec/android-sdk/platforms/android-${platform.version}/android.jar";
+              D8_JAR = "${buildTools}/libexec/android-sdk/build-tools/${buildTools.version}/lib/d8.jar";
+            };
+          } ''bash ${./crates/uad-core/android}/build.sh "$out"'';
+          helperEnv = lib.optionalAttrs hasAndroidSdk { UAD_ANDROID_HELPER = android-helper; };
           rustToolchain = rustToolchainFor pkgs;
           rustPlatform = pkgs.makeRustPlatform {
             cargo = rustToolchain;
@@ -94,6 +125,7 @@
             };
 
             cargoLock.lockFile = ./Cargo.lock;
+            env = helperEnv;
 
             cargoBuildFlags = [ "--package=uad-gui" ];
             cargoTestFlags = [
@@ -139,6 +171,7 @@
           uad-cli = rustPlatform.buildRustPackage {
             pname = "uad-cli";
             inherit (uad-ng) version src cargoDeps;
+            env = helperEnv;
 
             cargoBuildFlags = [ "--package=uad-cli" ];
             cargoTestFlags = [
@@ -177,6 +210,7 @@
           inherit uad-ng uad-cli;
           default = uad-ng;
         }
+        // lib.optionalAttrs hasAndroidSdk { inherit android-helper; }
       );
 
       apps = forPackageSystems (

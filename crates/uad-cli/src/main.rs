@@ -54,7 +54,7 @@ enum Commands {
         #[arg(short, long, value_enum)]
         list: Option<ListFilter>,
 
-        /// Search pattern (matches package name or description)
+        /// Search pattern (matches package name, app name or description)
         #[arg(short = 'q', long)]
         search: Option<String>,
 

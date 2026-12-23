@@ -1,12 +1,13 @@
 use crate::style;
 use crate::theme::Theme;
 use crate::views::settings::Settings;
+use crate::widgets::app_details::AppDetails;
 use crate::widgets::text;
 use log::warn;
-use uad_core::sync::{CorePackage, Phone};
+use uad_core::sync::CorePackage;
 use uad_core::uad_lists::{PackageState, Removal, UadList};
 
-use iced::widget::{Space, button, checkbox, row};
+use iced::widget::{Space, button, checkbox, rich_text, row, span, text::Wrapping};
 use iced::{Alignment, Element, Length, Renderer, Task, alignment};
 
 #[derive(Clone, Debug)]
@@ -57,11 +58,12 @@ impl PackageRow {
         Task::none()
     }
 
-    pub fn view(
-        &self,
+    pub fn view<'a>(
+        &'a self,
         settings: &Settings,
-        _phone: &Phone,
-    ) -> Element<'_, Message, Theme, Renderer> {
+        theme: Theme,
+        app: Option<&'a AppDetails>,
+    ) -> Element<'a, Message, Theme, Renderer> {
         //let trash_svg = format!("{}/resources/assets/trash.svg", env!("CARGO_MANIFEST_DIR"));
         //let restore_svg = format!("{}/resources/assets/rotate.svg", env!("CARGO_MANIFEST_DIR"));
         let button_style: fn(&Theme, iced::widget::button::Status) -> iced::widget::button::Style;
@@ -121,15 +123,38 @@ impl PackageRow {
             );
         }
 
+        let label: Element<'_, Message, Theme, Renderer> = match app.and_then(|a| a.name.as_deref())
+        {
+            Some(name) => rich_text([
+                span::<(), _>(name),
+                span("  "),
+                span(&self.name)
+                    .size(14)
+                    .color(theme.palette().normal.surface),
+            ])
+            .wrapping(Wrapping::WordOrGlyph)
+            .width(Length::Fill)
+            .into(),
+            None => text(&self.name)
+                .wrapping(Wrapping::WordOrGlyph)
+                .width(Length::Fill)
+                .into(),
+        };
+
+        let content = row![selection_checkbox];
+        #[cfg(feature = "img")]
+        let content = match app {
+            Some(app) => content.push(app.icon()),
+            None => content,
+        };
+
         row![
             button(
-                row![
-                    selection_checkbox,
-                    text(&self.name).width(Length::FillPortion(8)),
-                    action_btn.style(button_style)
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center)
+                content
+                    .push(label)
+                    .push(action_btn.style(button_style))
+                    .spacing(8)
+                    .align_y(Alignment::Center)
             )
             .padding(8)
             .style(if self.current {

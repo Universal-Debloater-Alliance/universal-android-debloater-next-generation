@@ -1,6 +1,6 @@
 use crate::helpers::button_primary;
 use crate::style;
-use crate::theme::Theme;
+use crate::theme::{Theme, string_to_theme};
 use crate::widgets::navigation_menu::ICONS;
 use log::{error, info, warn};
 use std::{collections::HashMap, path::PathBuf};
@@ -14,6 +14,7 @@ use uad_core::utils::{
 };
 
 use crate::views::settings::Settings;
+use crate::widgets::app_details::{AppDetails, AppDetailsMap};
 use crate::widgets::modal::Modal;
 use crate::widgets::package_row::{Message as RowMessage, PackageRow};
 use crate::widgets::text;
@@ -53,6 +54,7 @@ pub struct List {
     /// packages of all users of the phone
     pub phone_packages: Vec<Vec<PackageRow>>,
     inventory_errors: HashMap<usize, String>,
+    apps: AppDetailsMap,
     /// `phone_packages` indexes of the selected user (= what you see on screen)
     filtered_packages: Vec<usize>,
     /// Vec of `(user_index, pkg_index)`
@@ -80,6 +82,7 @@ pub enum Message {
     LoadPhonePackages((PackageHashMap, UadListState)),
     RestoringDevice(Result<PackageInfo, AdbError>),
     ApplyFilters(String, Vec<Result<Vec<PackageRow>, String>>),
+    AppDetailsLoaded(String, Result<AppDetailsMap, String>),
     DismissFallbackNotifications,
     VerifyAndFallbackFinished(VerifyAndFallbackResult),
     SearchInputChanged(String),
@@ -149,6 +152,9 @@ impl List {
             }
             Message::ApplyFilters(serial, packages) => {
                 self.on_apply_filters(&serial, packages, selected_device)
+            }
+            Message::AppDetailsLoaded(serial, apps) => {
+                self.on_app_details_loaded(&serial, apps, selected_device)
             }
             Message::DismissFallbackNotifications => self.on_dismiss_fallback_notifications(),
             Message::ToggleAllSelected(selected) => {
@@ -331,13 +337,16 @@ impl List {
         settings: &Settings,
         selected_device: &Phone,
     ) -> Element<'_, Message, Theme, Renderer> {
+        let theme = string_to_theme(&settings.general.theme);
         let packages = self
             .filtered_packages
             .iter()
             .fold(column![].spacing(6), |col, &i| {
+                let package = &self.phone_packages[self.selected_user.unwrap_or_default().index][i];
+                let app = self.apps.get(&package.name);
                 col.push(
-                    self.phone_packages[self.selected_user.unwrap_or_default().index][i]
-                        .view(settings, selected_device)
+                    package
+                        .view(settings, theme, app)
                         .map(move |msg| Message::List(i, msg)),
                 )
             });
@@ -779,7 +788,12 @@ impl List {
                     && (package_filter == PackageState::All || p.state == package_filter)
                     && (removal_filter == Removal::All || p.removal == removal_filter)
                     && (self.input_value.is_empty()
-                        || matches_search(&p.name, &self.input_value, Some(&p.description)))
+                        || matches_search(
+                            &p.name,
+                            &self.input_value,
+                            self.apps.get(&p.name).and_then(|app| app.name.as_deref()),
+                            Some(&p.description),
+                        ))
             })
             .map(|(i, _)| i)
             .collect();
@@ -951,6 +965,7 @@ impl List {
             return Task::none();
         }
         self.inventory_errors.clear();
+        self.apps.clear();
         self.description_content = text_editor::Content::new();
         self.current_package_index = 0;
         self.phone_packages = packages
@@ -983,6 +998,38 @@ impl List {
         self.fallback_notifications.clear();
         Self::filter_package_lists(self);
         self.loading_state = LoadingState::Ready;
+        if device_serial.is_empty() {
+            return Task::none();
+        }
+        let serial = device_serial.to_owned();
+        Task::future(async move {
+            blocking::unblock(move || {
+                let apps = AppDetails::fetch_all(&serial);
+                Message::AppDetailsLoaded(serial, apps)
+            })
+            .await
+        })
+    }
+
+    fn on_app_details_loaded(
+        &mut self,
+        device_serial: &str,
+        apps: Result<AppDetailsMap, String>,
+        selected_device: &Phone,
+    ) -> Task<Message> {
+        // Another device was selected while the details were loading.
+        if device_serial != selected_device.adb_id {
+            return Task::none();
+        }
+        match apps {
+            Ok(apps) => {
+                self.apps = apps;
+                if !self.input_value.is_empty() {
+                    self.filter_package_lists();
+                }
+            }
+            Err(error) => warn!("Could not read app details on {device_serial}: {error}"),
+        }
         Task::none()
     }
 
@@ -1780,6 +1827,7 @@ fn recap<'a>(settings: &Settings, recap: &SummaryEntry) -> Element<'a, Message, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use uad_core::app_info::AppInfo;
 
     #[test]
     fn failed_profile_load_allows_selection_but_blocks_actions_targeting_that_profile() {
@@ -1827,6 +1875,42 @@ mod tests {
             view.validate_action_inventories(&phone, true, &std::iter::once(0)),
             Err("Could not read user 10: device offline. Refresh the device and try again.".into())
         );
+    }
+
+    #[test]
+    fn app_names_are_searchable_and_only_apply_to_their_phone() {
+        let phone = Phone {
+            adb_id: "test phone".into(),
+            user_list: vec![User::default()],
+            ..Phone::default()
+        };
+        let package = PackageRow::new(
+            "com.google.android.gm",
+            "",
+            Removal::Recommended,
+            PackageState::Enabled,
+            UadList::Google,
+            false,
+            false,
+        );
+        let gmail = AppInfo {
+            name: Some("Gmail".into()),
+            icon: None,
+        };
+        let apps = AppDetailsMap::from([(package.name.clone(), gmail.into())]);
+        let mut view = List::default();
+        let _ = view.on_apply_filters(&phone.adb_id, vec![Ok(vec![package])], &phone);
+        let _ = view.on_search_input_changed("gmail".into());
+        assert_eq!(view.filtered_packages, Vec::<usize>::new());
+
+        let _ = view.on_app_details_loaded("another phone", Ok(apps.clone()), &phone);
+        assert_eq!(view.filtered_packages, Vec::<usize>::new());
+
+        let _ = view.on_app_details_loaded(&phone.adb_id, Ok(apps), &phone);
+        assert_eq!(view.filtered_packages, [0]);
+
+        let _ = view.on_app_details_loaded(&phone.adb_id, Err("no helper".into()), &phone);
+        assert_eq!(view.filtered_packages, [0]);
     }
 
     #[test]

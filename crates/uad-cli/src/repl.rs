@@ -6,7 +6,7 @@ use uad_core::adb::ACommand;
 use uad_core::sync::{CorePackage, Phone, User, apply_pkg_state_commands, get_package_state};
 use uad_core::uad_lists::{Package, PackageState, Removal, UadList, load_debloat_lists};
 
-use crate::commands::{PackageListContext, display_package_list, execute_with_fallback};
+use crate::commands::{PackageListContext, app_info, display_package_list, execute_with_fallback};
 use crate::device::{get_target_device, get_user};
 use crate::filters::StateFilter;
 use crate::println_or_exit;
@@ -274,6 +274,12 @@ fn handle_info_command(
 
     let state = get_package_state(&device.adb_id, package, Some(user_id))
         .ok_or("Package not found on device")?;
+    if let Some(name) = app_info(&device.adb_id)
+        .remove(package)
+        .and_then(|app| app.name)
+    {
+        println!("  Name:        {}", name);
+    }
     println!("  State:       {}", state);
 
     Ok(())

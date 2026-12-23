@@ -22,6 +22,7 @@ img = ["image", "iced/image"]
 
 [dependencies]
 uad-core = { path = "../uad-core", features = ["self-update"] }
+blocking.workspace = true
 iced.workspace = true
 image = { workspace = true, optional = true }
 rfd.workspace = true

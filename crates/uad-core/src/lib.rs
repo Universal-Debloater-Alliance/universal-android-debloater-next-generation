@@ -8,6 +8,7 @@
 )]
 
 pub mod adb;
+pub mod app_info;
 pub mod config;
 pub mod save;
 pub mod sync;
