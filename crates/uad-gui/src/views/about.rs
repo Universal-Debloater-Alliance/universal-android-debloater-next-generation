@@ -7,8 +7,7 @@ use log::error;
 use std::path::PathBuf;
 use uad_core::CACHE_DIR;
 use uad_core::adb;
-use uad_core::uad_lists::LIST_FNAME;
-use uad_core::utils::{FULL_NAME, NAME, last_modified_date, open_url};
+use uad_core::utils::{FULL_NAME, NAME, open_url};
 
 #[cfg(feature = "self-update")]
 use uad_core::update::SelfUpdateStatus;
@@ -19,7 +18,6 @@ pub struct About {}
 #[derive(Debug, Clone)]
 pub enum Message {
     UrlPressed(PathBuf),
-    UpdateUadLists,
     DoSelfUpdate,
 }
 
@@ -38,7 +36,14 @@ impl About {
         clippy::unused_self,
         reason = "Trait-like shape required by GUI architecture"
     )]
-    pub fn view(&self, update_state: &UpdateState) -> Element<'_, Message, Theme, Renderer> {
+    pub fn view(
+        &self,
+        #[cfg_attr(
+            not(feature = "self-update"),
+            expect(unused_variables, reason = "only read by the self-update row")
+        )]
+        update_state: &UpdateState,
+    ) -> Element<'_, Message, Theme, Renderer> {
         let about_text = text(format!(
             "{FULL_NAME} ({NAME}) is a free and open-source community project \naiming at simplifying the removal of pre-installed apps on any Android device."
         ));
@@ -48,11 +53,12 @@ impl About {
             .padding(25)
             .style(style::Container::Frame);
 
-        let date = last_modified_date(CACHE_DIR.join(LIST_FNAME));
-        let uad_list_text =
-            text(format!("{NAME} package list: v{}", date.format("%Y%m%d"))).width(250);
-        let last_update_text = text(update_state.uad_list.to_string());
-        let uad_lists_btn = button_primary("Update").on_press(Message::UpdateUadLists);
+        // The package list is never downloaded; the one compiled into this build is used.
+        let uad_list_text = text(format!("{NAME} package list:")).width(250);
+        let last_update_text = text(format!(
+            "bundled with v{} (not downloaded)",
+            env!("CARGO_PKG_VERSION")
+        ));
 
         #[cfg(feature = "self-update")]
         let self_update_row = {
@@ -90,7 +96,7 @@ impl About {
                 .width(550)
         };
 
-        let uad_list_row = row![uad_list_text, uad_lists_btn, last_update_text,]
+        let uad_list_row = row![uad_list_text, last_update_text,]
             .align_y(Alignment::Center)
             .spacing(10)
             .width(550);

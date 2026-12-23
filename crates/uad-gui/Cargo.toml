@@ -14,14 +14,16 @@ name = "uad-ng"
 path = "src/main.rs"
 
 [features]
-default = ["wgpu", "self-update", "img"]
+# Self-update is opt-in: it replaces the binary with an unverified download
+# and its version check calls the GitHub API on every launch.
+default = ["wgpu", "img"]
 wgpu = [] # Iced/wgpu is default
-self-update = ["flate2", "tar"]
+self-update = ["flate2", "tar", "uad-core/self-update"]
 no-self-update = []
 img = ["image", "iced/image"]
 
 [dependencies]
-uad-core = { path = "../uad-core", features = ["self-update"] }
+uad-core = { path = "../uad-core" }
 iced.workspace = true
 image = { workspace = true, optional = true }
 rfd.workspace = true

@@ -276,6 +276,13 @@ fn get_local_lists(cache_path: &Path) -> PackageHashMap {
             Err(e) => warn!("Cached debloat list is not valid: {e}"),
         }
     }
+    load_embedded_debloat_lists()
+}
+
+/// The debloat list compiled into this binary.
+/// Never touches the network or the on-disk cache.
+#[must_use]
+pub fn load_embedded_debloat_lists() -> PackageHashMap {
     serde_json::from_str(DATA).expect("embedded debloat list must be valid")
 }
 
