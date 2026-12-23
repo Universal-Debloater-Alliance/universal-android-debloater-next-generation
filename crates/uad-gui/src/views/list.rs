@@ -196,7 +196,7 @@ impl List {
         package.state = result.new_state;
         package.selected = false;
         self.selected_packages
-            .retain(|&x| x.1 != result.index && x.0 != result.i_user);
+            .retain(|&x| x != (result.i_user, result.index));
         Self::filter_package_lists(self);
         Task::none()
     }
@@ -879,26 +879,46 @@ impl List {
 
     /// Build the commands of the selection under review.
     fn apply_selection(&mut self, device: &Phone, settings: &DeviceSettings) -> Vec<Task<Message>> {
+        // Only the packages shown in the review are applied: those of the user under review.
         let i_user = self.selected_user.unwrap_or_default().index;
-        self.selected_packages.sort_unstable();
-        self.selected_packages.dedup();
+        let actions: Vec<(usize, usize)> = self
+            .selected_packages
+            .iter()
+            .copied()
+            .filter(|s| s.0 == i_user)
+            .collect();
+
         let mut commands = vec![];
-        for &selection in self.selected_packages.iter().filter(|s| s.0 == i_user) {
-            commands.extend(build_action_pkg_commands(
+        for selection in &actions {
+            commands.append(&mut build_action_pkg_commands(
                 &self.phone_packages,
                 device,
                 settings,
-                selection,
+                *selection,
             ));
+        }
+
+        if settings.multi_user_mode {
+            // The action is extended to the other users. They only report back
+            // when they needed a command: deselect them now.
+            for u in device.user_list.iter().filter(|u| u.index != i_user) {
+                for &selection in &actions {
+                    if let Some(i_package) = same_package(&self.phone_packages, selection, u.index)
+                    {
+                        self.phone_packages[u.index][i_package].selected = false;
+                        self.selected_packages
+                            .retain(|&x| x != (u.index, i_package));
+                    }
+                }
+            }
         }
         commands
     }
 
     fn on_restoring_device(&mut self, output: Result<PackageInfo, AdbError>) -> Task<Message> {
-        let i_user = self.selected_user.unwrap_or_default().index;
         if let Ok(p) = output {
             self.loading_state =
-                LoadingState::RestoringDevice(self.phone_packages[i_user][p.index].name.clone());
+                LoadingState::RestoringDevice(self.phone_packages[p.i_user][p.index].name.clone());
         } else {
             self.loading_state = LoadingState::RestoringDevice("Error [TODO]".to_string());
         }
@@ -1650,6 +1670,186 @@ fn recap<'a>(settings: &Settings, recap: &SummaryEntry) -> Element<'a, Message, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restore_progress_shows_the_package_of_the_restored_user() {
+        let work_package = PackageRow::new(
+            "com.example.work",
+            "",
+            Removal::Recommended,
+            PackageState::Enabled,
+            UadList::Misc,
+            false,
+            false,
+        );
+        // The owner (user index 0) is selected, the restored package belongs to index 1.
+        let mut view = List {
+            selected_user: Some(User::default()),
+            phone_packages: vec![vec![], vec![work_package]],
+            ..List::default()
+        };
+        let _ = view.on_restoring_device(Ok(PackageInfo {
+            i_user: 1,
+            ..PackageInfo::default()
+        }));
+        assert!(matches!(
+            view.loading_state,
+            LoadingState::RestoringDevice(name) if name == "com.example.work"
+        ));
+    }
+
+    /// Two users with the same three packages. The owner has the last two selected.
+    fn view_with_selection() -> List {
+        let packages: Vec<PackageRow> = ["com.example.a", "com.example.b", "com.example.c"]
+            .iter()
+            .map(|name| {
+                PackageRow::new(
+                    name,
+                    "",
+                    Removal::Recommended,
+                    PackageState::Enabled,
+                    UadList::Misc,
+                    false,
+                    false,
+                )
+            })
+            .collect();
+        let mut view = List {
+            selected_user: Some(User::default()),
+            selected_list: Some(UadList::All),
+            selected_package_state: Some(PackageState::All),
+            selected_removal: Some(Removal::All),
+            phone_packages: vec![packages.clone(), packages],
+            selected_packages: vec![(0, 1), (0, 2)],
+            ..List::default()
+        };
+        view.phone_packages[0][1].selected = true;
+        view.phone_packages[0][2].selected = true;
+        view
+    }
+
+    #[test]
+    fn finished_action_keeps_the_other_packages_selected() {
+        let mut view = view_with_selection();
+        let _ = view.on_verify_and_fallback_finished(VerifyAndFallbackResult {
+            i_user: 0,
+            index: 1,
+            new_state: PackageState::Uninstalled,
+            notification: None,
+            error_modal: None,
+        });
+        assert!(!view.phone_packages[0][1].selected);
+        assert!(view.phone_packages[0][2].selected);
+        assert_eq!(view.selected_packages, [(0, 2)]);
+    }
+
+    /// The owner and a work profile.
+    fn two_users() -> Phone {
+        let work = User {
+            id: 10,
+            index: 1,
+            protected: false,
+        };
+        Phone {
+            android_sdk: 35,
+            user_list: vec![User::default(), work],
+            ..Phone::default()
+        }
+    }
+
+    fn settings(multi_user_mode: bool) -> DeviceSettings {
+        DeviceSettings {
+            multi_user_mode,
+            ..DeviceSettings::default()
+        }
+    }
+
+    #[test]
+    fn multi_user_mode_selects_the_same_packages_for_every_user() {
+        let mut view = view_with_selection();
+        view.select_for_all_users(&two_users().user_list);
+        let selected: Vec<bool> = view.phone_packages[1].iter().map(|p| p.selected).collect();
+        assert_eq!(selected, [false, true, true]);
+        assert_eq!(view.selected_packages, [(0, 1), (0, 2), (1, 1), (1, 2)]);
+    }
+
+    #[test]
+    fn apply_runs_each_package_once_from_the_reviewed_user() {
+        let mut view = view_with_selection();
+        let phone = two_users();
+        view.select_for_all_users(&phone.user_list);
+        // The second package is already uninstalled for the work profile.
+        view.phone_packages[1][1].state = PackageState::Uninstalled;
+
+        // The owner is under review: uninstall the second package for the owner only,
+        // and the third one for both users.
+        let commands = view.apply_selection(&phone, &settings(true));
+        assert_eq!(commands.len(), 3);
+        assert_eq!(view.selected_packages, [(0, 1), (0, 2)]);
+        assert!(view.phone_packages[1].iter().all(|p| !p.selected));
+    }
+
+    #[test]
+    fn every_user_gets_the_action_of_the_user_under_review() {
+        let mut view = view_with_selection();
+        let phone = two_users();
+        view.select_for_all_users(&phone.user_list);
+        // The second package is disabled for the work profile.
+        view.phone_packages[1][1].state = PackageState::Disabled;
+
+        let plan: Vec<_> = plan_pkg_action(&view.phone_packages, &phone, &settings(true), (0, 1))
+            .unwrap()
+            .into_iter()
+            .map(|(user, _, commands)| (user.id, commands))
+            .collect();
+        assert_eq!(
+            plan,
+            [
+                (0, vec!["pm uninstall --user 0 com.example.b".to_string()]),
+                (10, vec!["pm uninstall --user 10 com.example.b".to_string()]),
+            ]
+        );
+    }
+
+    #[test]
+    fn packages_are_matched_by_name_across_users() {
+        let mut view = view_with_selection();
+        let phone = two_users();
+        // The work profile does not list the first package: its rows are shifted.
+        view.phone_packages[1].remove(0);
+
+        view.select_for_all_users(&phone.user_list);
+        assert_eq!(view.selected_packages, [(0, 1), (0, 2), (1, 0), (1, 1)]);
+
+        // Deselecting the second package deselects it for the work profile too.
+        view.toggle_for_all_users(&phone.user_list, (0, 1), false);
+        assert_eq!(view.selected_packages, [(0, 2), (1, 1)]);
+        assert!(!view.phone_packages[1][0].selected);
+
+        // The third package is uninstalled for both users.
+        let commands = view.apply_selection(&phone, &settings(true));
+        assert_eq!(commands.len(), 2);
+        assert_eq!(view.selected_packages, [(0, 2)]);
+    }
+
+    #[test]
+    fn apply_only_runs_the_selection_under_review() {
+        let apply = |multi_user_mode| {
+            let mut view = view_with_selection();
+            // The work profile has its own selection: the first and second packages.
+            for i_package in [0, 1] {
+                view.phone_packages[1][i_package].selected = true;
+                view.selected_packages.push((1, i_package));
+            }
+            let commands = view.apply_selection(&two_users(), &settings(multi_user_mode));
+            (commands.len(), view.selected_packages)
+        };
+
+        // The owner is under review, with the second and third packages selected.
+        assert_eq!(apply(false), (2, vec![(0, 1), (0, 2), (1, 0), (1, 1)]));
+        // In multi-user mode, the second package of the work profile follows the owner.
+        assert_eq!(apply(true), (3, vec![(0, 1), (0, 2), (1, 0)]));
+    }
 
     #[test]
     fn failed_profile_load_allows_selection_but_blocks_actions_targeting_that_profile() {
