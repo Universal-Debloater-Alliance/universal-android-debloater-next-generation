@@ -147,7 +147,10 @@ impl ACommand {
     /// Installed as <ANDROID_SDK_HOME>/platform-tools/adb[.exe]
     /// Running on <OS/kernel version> (<CPU arch>)
     /// ```
-    #[expect(clippy::panic_in_result_fn, reason = "Assertions are fine")]
+    #[cfg_attr(
+        debug_assertions,
+        expect(clippy::panic_in_result_fn, reason = "Assertions are fine")
+    )]
     pub fn version(mut self) -> Result<String, String> {
         self.0.arg("version");
         let out = self.run()?;
