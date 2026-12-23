@@ -94,6 +94,7 @@
             };
 
             cargoLock.lockFile = ./Cargo.lock;
+            __structuredAttrs = true;
 
             cargoBuildFlags = [ "--package=uad-gui" ];
             cargoTestFlags = [
@@ -122,7 +123,7 @@
 
             # Make adb and graphics libraries available at runtime.
             postInstall = ''
-              wrapProgram $out/bin/uad-ng \
+              wrapProgram "$out/bin/uad-ng" \
                 --suffix PATH : ${lib.makeBinPath [ pkgs.android-tools ]} \
                 ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux "--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath runtimeLibs}"}
             '';
@@ -139,6 +140,7 @@
           uad-cli = rustPlatform.buildRustPackage {
             pname = "uad-cli";
             inherit (uad-ng) version src cargoDeps;
+            __structuredAttrs = true;
 
             cargoBuildFlags = [ "--package=uad-cli" ];
             cargoTestFlags = [
@@ -154,11 +156,11 @@
             nativeCheckInputs = with pkgs; [ writableTmpDirAsHomeHook ];
 
             postInstall = ''
-              wrapProgram $out/bin/uad --suffix PATH : ${lib.makeBinPath [ pkgs.android-tools ]}
+              wrapProgram "$out/bin/uad" --suffix PATH : ${lib.makeBinPath [ pkgs.android-tools ]}
             ''
             + lib.optionalString (pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform) ''
               for shell in bash fish zsh; do
-                $out/bin/uad completions "$shell" > "uad.$shell"
+                "$out/bin/uad" completions "$shell" > "uad.$shell"
                 installShellCompletion --cmd uad --"$shell" "uad.$shell"
               done
             '';
@@ -204,16 +206,21 @@
           rustToolchain = rustToolchainFor pkgs;
         in
         {
-          default = pkgs.mkShell (
-            {
-              packages = with pkgs; [
-                rustToolchain
-                grcov
-                android-tools
-                clang
-                pkg-config
-              ];
+          default = pkgs.mkShell {
+            strictDeps = true;
+            __structuredAttrs = true;
 
+            packages = with pkgs; [
+              rustToolchain
+              grcov
+              android-tools
+              clang
+              pkg-config
+            ];
+
+            inherit (self.packages.${stdenv.hostPlatform.system}.uad-ng) buildInputs;
+
+            env = {
               RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";
               LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
             }
@@ -222,8 +229,8 @@
             }
             // lib.optionalAttrs stdenv.hostPlatform.isDarwin {
               DYLD_FALLBACK_LIBRARY_PATH = lib.makeLibraryPath runtimeLibs;
-            }
-          );
+            };
+          };
         }
       );
     };
