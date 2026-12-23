@@ -248,9 +248,14 @@ pub fn extract_binary_from_tar(archive_path: &Path, temp_file: &Path) -> io::Res
 /// that gets published to the GitHub Release
 #[cfg(feature = "self-update")]
 pub const BIN_NAME: &str = {
-    #[cfg(target_os = "windows")]
+    #[cfg(all(target_os = "windows", not(target_arch = "aarch64")))]
     {
         "uad-ng-windows.exe"
+    }
+
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    {
+        "uad-ng-windows-arm64.exe"
     }
 
     #[cfg(all(target_os = "macos", any(target_arch = "x86_64", target_arch = "x86")))]
