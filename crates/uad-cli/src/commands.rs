@@ -3,6 +3,7 @@ use clap_complete::{Shell, generate};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use uad_core::adb::{ACommand, PmListPacksFlag};
+use uad_core::app_info::{AppInfoMap, fetch_app_info};
 use uad_core::sync::{
     CorePackage, Phone, User, apply_pkg_state_commands, get_package_state, query_package_state,
     run_adb_shell_action, try_get_devices_list,
@@ -62,6 +63,7 @@ impl PackageListContext {
     pub fn filter_package(
         &self,
         pkg_name: &str,
+        app_name: Option<&str>,
         pkg_info: Option<&Package>,
         pkg_state: PackageState,
     ) -> bool {
@@ -89,7 +91,7 @@ impl PackageListContext {
         // Search filter
         if let Some(ref search_term) = self.search {
             let description = pkg_info.map(|p| p.description.as_str());
-            if !matches_search(pkg_name, search_term, description) {
+            if !matches_search(pkg_name, search_term, app_name, description) {
                 return false;
             }
         }
@@ -159,6 +161,14 @@ pub fn list_packages(
     Ok(())
 }
 
+/// Get app names, or show a warning if they can't be read
+pub fn app_info(device_serial: &str) -> AppInfoMap {
+    fetch_app_info(device_serial, None).unwrap_or_else(|error| {
+        eprintln!("Could not read app names: {error}");
+        AppInfoMap::new()
+    })
+}
+
 /// Display a list of packages with their info
 pub fn display_package_list(
     packages: &[String],
@@ -183,8 +193,11 @@ pub fn display_package_list(
         .into_iter()
         .collect();
 
+    let apps = app_info(device_serial);
+
     for pkg_name in packages {
         let pkg_info = uad_lists.get(pkg_name);
+        let app_name = apps.get(pkg_name).and_then(|app| app.name.as_deref());
 
         let pkg_state = if enabled_packages.contains(pkg_name) {
             PackageState::Enabled
@@ -194,11 +207,11 @@ pub fn display_package_list(
             PackageState::Uninstalled
         };
 
-        if !context.filter_package(pkg_name, pkg_info, pkg_state) {
+        if !context.filter_package(pkg_name, app_name, pkg_info, pkg_state) {
             continue;
         }
 
-        display_package_entry(pkg_name, pkg_info, pkg_state, &config);
+        display_package_entry(pkg_name, app_name, pkg_info, pkg_state, &config);
         displayed_count += 1;
     }
 
@@ -208,10 +221,16 @@ pub fn display_package_list(
 /// Display a single package entry
 pub fn display_package_entry(
     pkg_name: &str,
+    app_name: Option<&str>,
     pkg_info: Option<&Package>,
     pkg_state: PackageState,
     config: &DisplayConfig,
 ) {
+    let label = app_name.map_or_else(
+        || pkg_name.to_owned(),
+        |app_name| format!("{pkg_name} ({app_name})"),
+    );
+
     print_or_exit!("[");
 
     if let Some(info) = pkg_info {
@@ -224,7 +243,7 @@ pub fn display_package_entry(
         if config.show_state {
             print_or_exit!("{}", pkg_state);
         }
-        print_or_exit!("] {}", pkg_name);
+        print_or_exit!("] {}", label);
         if !info.description.is_empty() {
             print_or_exit!(" - {}", truncate_description(&info.description, 80));
         }
@@ -238,7 +257,7 @@ pub fn display_package_entry(
         if config.show_state {
             print_or_exit!("{}", pkg_state);
         }
-        print_or_exit!("] {}", pkg_name);
+        print_or_exit!("] {}", label);
     }
 
     println_or_exit!();
@@ -446,6 +465,12 @@ pub fn show_package_info(
 
         let state = get_package_state(&target_device.adb_id, package, Some(user.id))
             .ok_or("Package not found on device")?;
+        if let Some(name) = app_info(&target_device.adb_id)
+            .remove(package)
+            .and_then(|app| app.name)
+        {
+            println!("  Name:  {}", name);
+        }
         println!("  State: {}", state);
     }
 

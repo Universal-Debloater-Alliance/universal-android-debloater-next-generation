@@ -38,6 +38,7 @@
 //! For comprehensive info about ADB,
 //! [see this](https://android.googlesource.com/platform/packages/modules/adb/+/refs/heads/master/docs/)
 
+use std::path::Path;
 use std::rc::Rc;
 
 #[cfg(target_os = "windows")]
@@ -138,6 +139,26 @@ impl ACommand {
         }
         self.0.arg("shell");
         ShellCommand(self)
+    }
+
+    /// `push` sub-command, to copy a local file to the device.
+    ///
+    /// If `device_serial` is empty, it lets ADB choose the default device.
+    pub fn push(
+        mut self,
+        device_serial: &str,
+        local: &Path,
+        remote: &str,
+    ) -> Result<String, String> {
+        // `run` panics on arguments that aren't UTF-8
+        let local = local
+            .to_str()
+            .ok_or_else(|| format!("Path is not valid UTF-8: {}", local.display()))?;
+        if !device_serial.is_empty() {
+            self.0.args(["-s", device_serial]);
+        }
+        self.0.args(["push", local, remote]);
+        self.run()
     }
 
     /// Header-less list of attached devices (as serials) and their statuses:

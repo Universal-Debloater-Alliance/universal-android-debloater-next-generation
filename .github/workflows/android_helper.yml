@@ -1,0 +1,33 @@
+name: Android helper
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  android-helper:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: crates/uad-core/android
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Lint helper
+        run: |
+          shellcheck build.sh
+          curl -fsSL --retry 3 https://github.com/ktlint/ktlint/releases/download/1.8.0/ktlint -o ktlint
+          echo 'a3fd620207d5c40da6ca789b95e7f823c54e854b7fade7f613e91096a3706d75  ktlint' | sha256sum --check
+          java -jar ktlint UadHelper.kt
+      - name: Build and check reproducibility
+        run: |
+          bash build.sh uad-helper.dex
+          bash build.sh rebuild.dex
+          cmp uad-helper.dex rebuild.dex
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-helper
+          path: crates/uad-core/android/uad-helper.dex
+          if-no-files-found: error

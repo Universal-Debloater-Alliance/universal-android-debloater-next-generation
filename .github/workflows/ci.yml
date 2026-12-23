@@ -21,8 +21,12 @@ permissions:
   contents: read
 
 jobs:
+  android-helper:
+    uses: ./.github/workflows/android_helper.yml
+
   lint:
     name: lint
+    needs: android-helper
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -55,6 +59,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-helper
+          path: ${{ runner.temp }}
       - uses: actions/cache@v6
         with:
           path: |
@@ -69,8 +77,10 @@ jobs:
         with:
           components: clippy,rustfmt
       - shell: bash
+        env:
+          UAD_ANDROID_HELPER: ${{ runner.temp }}/uad-helper.dex
         run: RUSTFLAGS='${{ matrix.env-flag }}' cargo ${{ matrix.lint }}${{ matrix.args }}
-      - name: Check standalone crate configurations
+      - name: Check standalone crates without the helper
         if: matrix.lint == 'check'
         shell: bash
         env:
@@ -79,20 +89,28 @@ jobs:
           cargo check --all-targets --locked -p uad-core
           cargo check --all-targets --locked -p uad-cli
           cargo check --all-targets --locked -p uad-gui --no-default-features --features wgpu,no-self-update,img
+          cargo check --all-targets --locked -p uad-gui --no-default-features --features wgpu
 
   coverage:
     name: coverage
+    needs: android-helper
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-helper
+          path: ${{ runner.temp }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: llvm-tools-preview
       - name: Install grcov
         run: cargo install grcov --version 0.10.8 --locked
       - name: Run tests
+        env:
+          UAD_ANDROID_HELPER: ${{ runner.temp }}/uad-helper.dex
         run: CARGO_INCREMENTAL=0 RUSTFLAGS='-Cinstrument-coverage' LLVM_PROFILE_FILE='cargo-test-%p-%m.profraw' cargo test --workspace --all-features --locked
       - name: make coverage directory
         run: mkdir -p ./target/coverage
