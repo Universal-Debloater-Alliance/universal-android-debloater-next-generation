@@ -72,6 +72,7 @@
         pkgs:
         let
           runtimeLibs = runtimeLibsFor pkgs;
+          appId = "io.github.universal_debloater_alliance.universal-android-debloater-next-generation";
           rustToolchain = rustToolchainFor pkgs;
           rustPlatform = pkgs.makeRustPlatform {
             cargo = rustToolchain;
@@ -126,6 +127,11 @@
               wrapProgram "$out/bin/uad-ng" \
                 --suffix PATH : ${lib.makeBinPath [ pkgs.android-tools ]} \
                 ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux "--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath runtimeLibs}"}
+            ''
+            + lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+              install -Dm644 resources/linux/${appId}.desktop "$out/share/applications/${appId}.desktop"
+              install -Dm644 resources/linux/${appId}.metainfo.xml "$out/share/metainfo/${appId}.metainfo.xml"
+              install -Dm644 resources/assets/logo-dark.png "$out/share/pixmaps/${appId}.png"
             '';
 
             meta = {
