@@ -394,8 +394,7 @@ pub fn get_device_brand(serial: &str) -> String {
         .map_or_else(|_| String::new(), |s| s.trim().to_string())
 }
 
-/// Get Android SDK version by querying the
-// `ro.build.version.sdk` property or defaulting to 0.
+/// Read the Android SDK level from `ro.build.version.sdk`, or return 0 if unknown.
 ///
 /// If `device_serial` is empty, it lets ADB choose the default device.
 #[must_use]
@@ -403,9 +402,11 @@ pub fn get_android_sdk(device_serial: &str) -> u8 {
     AdbCommand::new()
         .shell(device_serial)
         .getprop("ro.build.version.sdk")
-        .ok()
-        .and_then(|sdk| sdk.parse().ok())
-        .unwrap_or(0)
+        .map_or(0, |sdk| parse_android_sdk(&sdk))
+}
+
+fn parse_android_sdk(prop: &str) -> u8 {
+    prop.parse().unwrap_or(0)
 }
 
 /// Capture the current state of a package across all non-protected users.
@@ -878,6 +879,22 @@ pub fn run_fallback_commands(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::adb::to_trimmed_utf8;
+
+    #[test]
+    fn android_sdk_valid() {
+        for output in ["34", "34\n", "34\r\n", "34\r\r\n"] {
+            let prop = to_trimmed_utf8(output.as_bytes());
+            assert_eq!(parse_android_sdk(&prop), 34, "{output:?}");
+        }
+    }
+
+    #[test]
+    fn android_sdk_missing_or_garbage_is_zero() {
+        for prop in ["", "  ", "unknown", "-1", "999", "34.5"] {
+            assert_eq!(parse_android_sdk(prop), 0, "{prop:?}");
+        }
+    }
 
     #[test]
     fn explained_action_errors_keep_the_full_android_reply() {
@@ -915,11 +932,16 @@ mod tests {
     fn only_a_known_legacy_owner_uses_unscoped_commands() {
         let mut phone = Phone::default();
         assert!(phone.package_user_id(0).is_err());
-        phone.android_sdk = 19;
-        assert_eq!(phone.package_user_id(0), Ok(None));
-        assert!(phone.package_user_id(10).is_err());
-        phone.android_sdk = 35;
-        assert_eq!(phone.package_user_id(10), Ok(Some(10)));
+        for sdk in [19, 20] {
+            phone.android_sdk = sdk;
+            assert_eq!(phone.package_user_id(0), Ok(None), "SDK {sdk}");
+            assert!(phone.package_user_id(10).is_err(), "SDK {sdk}");
+        }
+        for sdk in [21, 35] {
+            phone.android_sdk = sdk;
+            assert_eq!(phone.package_user_id(0), Ok(Some(0)), "SDK {sdk}");
+            assert_eq!(phone.package_user_id(10), Ok(Some(10)), "SDK {sdk}");
+        }
     }
 
     #[test]
