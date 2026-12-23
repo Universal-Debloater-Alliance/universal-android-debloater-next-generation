@@ -3,7 +3,7 @@ use crate::theme::Theme;
 use crate::views::settings::Settings;
 use crate::widgets::text;
 use log::warn;
-use uad_core::sync::{CorePackage, Phone};
+use uad_core::sync::CorePackage;
 use uad_core::uad_lists::{PackageState, Removal, UadList};
 
 use iced::widget::{Space, button, checkbox, row};
@@ -17,6 +17,8 @@ pub struct PackageRow {
     pub state: PackageState,
     pub list: UadList,
     pub selected: bool,
+    /// The action a retained selection would retry after a refusal.
+    pub retry_target: Option<PackageState>,
     pub current: bool,
 }
 
@@ -45,6 +47,7 @@ impl PackageRow {
             state,
             list,
             selected,
+            retry_target: None,
             current,
         }
     }
@@ -60,7 +63,8 @@ impl PackageRow {
     pub fn view(
         &self,
         settings: &Settings,
-        _phone: &Phone,
+        actions_enabled: bool,
+        selectable: bool,
     ) -> Element<'_, Message, Theme, Renderer> {
         //let trash_svg = format!("{}/resources/assets/trash.svg", env!("CARGO_MANIFEST_DIR"));
         //let restore_svg = format!("{}/resources/assets/rotate.svg", env!("CARGO_MANIFEST_DIR"));
@@ -93,9 +97,10 @@ impl PackageRow {
             }
         }
         // Disable any removal action for unsafe packages if expert_mode is disabled
-        if self.removal != Removal::Unsafe
-            || self.state != PackageState::Enabled
-            || settings.general.expert_mode
+        if selectable
+            && (self.removal != Removal::Unsafe
+                || self.state != PackageState::Enabled
+                || settings.general.expert_mode)
         {
             selection_checkbox = checkbox(self.selected)
                 .on_toggle(Message::ToggleSelection)
@@ -107,10 +112,10 @@ impl PackageRow {
                     .align_x(alignment::Horizontal::Center)
                     .width(100),
             )
-            .on_press(Message::ActionPressed);
+            .on_press_maybe(actions_enabled.then_some(Message::ActionPressed));
         } else {
             selection_checkbox = checkbox(self.selected)
-                .on_toggle(Message::ToggleSelection)
+                .on_toggle_maybe(selectable.then_some(Message::ToggleSelection))
                 .size(20)
                 .style(style::CheckBox::PackageDisabled);
 
@@ -156,7 +161,8 @@ impl From<CorePackage> for PackageRow {
             state: core.state,
             list: core.list,
             selected: false, // Default to not selected
-            current: false,  // Default to not current
+            retry_target: None,
+            current: false, // Default to not current
         }
     }
 }
@@ -170,6 +176,7 @@ impl From<&CorePackage> for PackageRow {
             state: core.state,
             list: core.list,
             selected: false,
+            retry_target: None,
             current: false,
         }
     }
