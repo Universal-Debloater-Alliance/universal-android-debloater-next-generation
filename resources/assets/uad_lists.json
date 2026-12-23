@@ -4499,7 +4499,7 @@
   },
   "com.motorola.launcher3": {
     "list": "Oem",
-    "description": "Motorola system launcher\nA default home screen app, provides a layout and display for app icons and listing.\nWARNING: Do not remove this package if you did not switch to a 3rd-party launcher.\nKeep in mind that removing this package will break the `recent apps` button (even from another launcher).",
+    "description": "Motorola system launcher\nA default home screen app, provides a layout and display for app icons and listing.\nWARNING: Do not remove this package if you did not switch to a 3rd-party launcher.\nKeep in mind that removing this package will break the `recent apps` button (even from another launcher).\nOn a Motorola Edge 40 (Android 15, Hello UI) using Smart Launcher 6.6, removing it also stopped gesture navigation entirely (no home, no `recent apps`; back gesture not tested), whereas with 3-button navigation only `recent apps` broke (home and back still worked). Reinstalling the package and rebooting restored it.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
