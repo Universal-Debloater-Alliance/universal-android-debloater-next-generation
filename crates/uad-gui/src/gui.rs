@@ -25,10 +25,16 @@ use uad_core::adb;
 use uad_core::sync::{Phone, get_devices_list, initial_load};
 use uad_core::uad_lists::UadListState;
 use uad_core::update::{Release, SelfUpdateState, SelfUpdateStatus, get_latest_release};
-use uad_core::utils::{FULL_NAME, NAME};
+use uad_core::utils::FULL_NAME;
+#[cfg(feature = "self-update")]
+use uad_core::utils::NAME;
 
 #[cfg(feature = "self-update")]
 use uad_core::update::{BIN_NAME, download_update_to_temp_file, remove_file};
+
+/// must match the basename of the desktop file in `resources/linux`.
+const APP_ID: &str =
+    "io.github.universal_debloater_alliance.universal-android-debloater-next-generation";
 
 #[derive(Default, Debug, Clone)]
 enum View {
@@ -450,7 +456,7 @@ impl UadGui {
             .theme(UadGui::theme)
             .subscription(UadGui::subscription)
             .settings(Settings {
-                id: Some(String::from(NAME)),
+                id: Some(APP_ID.into()),
                 default_text_size: iced::Pixels(16.0),
                 // HACK: avoid glyph clipping on some systems. Details:
                 // https://github.com/Universal-Debloater-Alliance/universal-android-debloater-next-generation/pull/1337
@@ -470,6 +476,12 @@ impl UadGui {
                 decorations: true,
                 #[cfg(feature = "img")]
                 icon: icon::from_file_data(logo, Some(ImageFormat::Png)).ok(),
+                // Iced ignores `Settings::id` on Linux
+                #[cfg(target_os = "linux")]
+                platform_specific: iced::window::settings::PlatformSpecific {
+                    application_id: APP_ID.into(),
+                    ..Default::default()
+                },
                 ..iced::window::Settings::default()
             })
             .run()
