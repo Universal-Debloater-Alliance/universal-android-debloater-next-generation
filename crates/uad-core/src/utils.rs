@@ -191,12 +191,18 @@ pub fn format_diff_time_from_now(date: DateTime<Utc>) -> String {
     }
 }
 
-/// Export selected package names.
-/// File will be saved in same directory where UAD-ng is located.
+#[must_use]
+pub fn export_path(name: &str) -> PathBuf {
+    crate::PORTABLE_DIR
+        .get()
+        .map_or_else(|| PathBuf::from(name), |dir| dir.join(name))
+}
+
+/// Export selected package names to the portable folder or the working directory.
 pub fn export_selection(package_names: &[String]) -> Result<bool, String> {
     let selected = package_names.join("\n");
 
-    match fs::write(EXPORT_FILE_NAME, selected) {
+    match fs::write(export_path(EXPORT_FILE_NAME), selected) {
         Ok(()) => Ok(true),
         Err(err) => Err(err.to_string()),
     }
@@ -233,7 +239,7 @@ impl fmt::Display for DisplayablePath {
 pub fn export_packages(user: User, phone_packages: &[Vec<CorePackage>]) -> Result<bool, String> {
     let backup_file = generate_backup_name(chrono::Local::now());
 
-    let file = fs::File::create(backup_file).map_err(|err| err.to_string())?;
+    let file = fs::File::create(export_path(&backup_file)).map_err(|err| err.to_string())?;
     let mut wtr = Writer::from_writer(file);
 
     wtr.write_record(["Package Name", "Description"])

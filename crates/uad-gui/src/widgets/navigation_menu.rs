@@ -2,7 +2,11 @@ use crate::helpers::button_primary;
 use crate::theme::Theme;
 pub use crate::views::about::Message as AboutMessage;
 pub use crate::views::list::{List as AppsView, LoadingState as ListLoadingState};
-use crate::{gui::Message, style, widgets::text};
+use crate::{
+    gui::{CAN_SELF_UPDATE, Message},
+    style,
+    widgets::text,
+};
 use iced::widget::{Space, button, container, pick_list, row, tooltip};
 use iced::{Alignment, Element, Font, Length, Renderer, alignment, font};
 pub use uad_core::sync::Phone;
@@ -64,7 +68,7 @@ pub fn nav_menu<'a>(
         text(format!("v{}", env!("CARGO_PKG_VERSION")))
     };
 
-    let update_btn = if self_update_state.latest_release.is_some() {
+    let update_btn = if CAN_SELF_UPDATE && self_update_state.latest_release.is_some() {
         button("Update")
             .on_press(Message::AboutAction(AboutMessage::DoSelfUpdate))
             .padding([5, 10])

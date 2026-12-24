@@ -36,6 +36,11 @@ use uad_core::update::{BIN_NAME, download_update_to_temp_file, remove_file};
 const APP_ID: &str =
     "io.github.universal_debloater_alliance.universal-android-debloater-next-generation";
 
+/// Releases only ship standard Windows executables, so updating a portable
+/// build would replace it and stop loading its settings and backups.
+pub const CAN_SELF_UPDATE: bool =
+    cfg!(feature = "self-update") && !cfg!(all(windows, feature = "portable"));
+
 #[derive(Default, Debug, Clone)]
 enum View {
     #[default]
@@ -106,12 +111,18 @@ impl UadGui {
                     .map(Message::FontLoaded),
                 Task::perform(async { initial_load() }, Message::ADBSatisfied),
                 Task::perform(async { get_devices_list() }, Message::LoadDevices),
-                Task::perform(
-                    async move { get_latest_release() },
-                    Message::GetLatestRelease,
-                ),
+                Self::check_for_update(),
             ]),
         )
+    }
+
+    /// Skip the GitHub request in builds that cannot install the release.
+    fn check_for_update() -> Task<Message> {
+        if CAN_SELF_UPDATE {
+            Task::perform(async { get_latest_release() }, Message::GetLatestRelease)
+        } else {
+            Task::none()
+        }
     }
 
     #[allow(
@@ -193,10 +204,7 @@ impl UadGui {
             Message::AboutPressed => {
                 self.view = View::About;
                 self.update_state.self_update = SelfUpdateState::default();
-                Task::perform(
-                    async move { get_latest_release() },
-                    Message::GetLatestRelease,
-                )
+                Self::check_for_update()
             }
             Message::SettingsPressed => {
                 self.view = View::Settings;
@@ -292,7 +300,9 @@ impl UadGui {
                     }
                     AboutMessage::DoSelfUpdate => {
                         #[cfg(feature = "self-update")]
-                        if let Some(release) = self.update_state.self_update.latest_release.as_ref()
+                        if CAN_SELF_UPDATE
+                            && let Some(release) =
+                                self.update_state.self_update.latest_release.as_ref()
                         {
                             self.update_state.self_update.status = SelfUpdateStatus::Updating;
                             self.apps_view.loading_state = ListLoadingState::UpdatingUad;
@@ -485,5 +495,57 @@ impl UadGui {
                 ..iced::window::Settings::default()
             })
             .run()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const IS_PORTABLE: bool = cfg!(all(windows, feature = "portable"));
+
+    /// `UadGui::default()` reads the user's configuration and replaces it when invalid.
+    fn app_without_user_files() -> UadGui {
+        UadGui {
+            view: View::default(),
+            apps_view: AppsView::default(),
+            about_view: AboutView::default(),
+            settings_view: SettingsView::without_user_files(),
+            devices_list: vec![],
+            selected_device: None,
+            update_state: UpdateState::default(),
+            nb_running_async_adb_commands: 0,
+            adb_satisfied: false,
+        }
+    }
+
+    #[test]
+    fn opening_about_checks_releases_only_when_the_build_can_update() {
+        let task = app_without_user_files().update(Message::AboutPressed);
+
+        let checks_releases = cfg!(feature = "self-update") && !IS_PORTABLE;
+        assert_eq!(task.units(), usize::from(checks_releases));
+    }
+
+    #[cfg(feature = "self-update")]
+    #[test]
+    fn portable_windows_builds_refuse_to_self_update() {
+        let mut app = app_without_user_files();
+        app.update_state.self_update = SelfUpdateState {
+            latest_release: Some(Release {
+                tag_name: "v999.0.0".to_string(),
+                assets: vec![],
+            }),
+            status: SelfUpdateStatus::Done,
+        };
+
+        let _task = app.update(Message::AboutAction(AboutMessage::DoSelfUpdate));
+
+        let expected = if IS_PORTABLE {
+            SelfUpdateStatus::Done
+        } else {
+            SelfUpdateStatus::Updating
+        };
+        assert_eq!(app.update_state.self_update.status, expected);
     }
 }
