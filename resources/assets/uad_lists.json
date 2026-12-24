@@ -43532,5 +43532,525 @@
     "neededBy": [],
     "labels": [],
     "removal": "Recommended"
+  },
+    "com.android.providers.settings.overlay.tmo": {
+    "list": "Oem",
+    "description": "T-Mobile runtime resource overlay for the Android Settings provider (SettingsProvider-rro-tmo.apk). Customizes Settings defaults for T-Mobile.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.android.wifi.resources.overlay.WifiTmoOverlay": {
+    "list": "Oem",
+    "description": "T-Mobile runtime resource overlay for the Wi-Fi resources (WifiTmoOverlay.apk). Customizes Wi-Fi configuration and carrier-specific Wi-Fi settings for T-Mobile.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.aura.oobe.dish": {
+    "list": "Carrier",
+    "description": "AppCloud by Aura / ironSource (DishAppCloud.apk). Carrier out-of-the-box experience that recommends and installs partner apps and games after setup. Bloatware; safe to remove.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+    "com.aura.services.tmobile": {
+    "list": "Carrier",
+    "description": "Aura Services for T-Mobile (AuraServices.apk). Background service component supporting Aura's AppCloud out-of-the-box experience and app recommendations. Safe to remove if you do not want Aura's suggested apps.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+    "com.cricketwireless.thescoop": {
+    "list": "Carrier",
+    "description": "theSCOOP by Cricket Wireless / AIO (TheScoop.apk). Carrier-branded news and entertainment content app. Bloatware; safe to remove.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+    "com.dish.vvm": {
+    "list": "Carrier",
+    "description": "Visual Voicemail by DISH Network / Boost (DishVVM.apk). Carrier voicemail app. Safe to remove if you do not use carrier visual voicemail.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+    "com.dish.wireless.activation": {
+    "list": "Carrier",
+    "description": "Boost Diagnostics by DISH Network (DishNetworkCompanionApp.apk). Carrier activation and diagnostics companion app. Safe to remove once service is set up; may be needed for carrier activation flows.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.dish.wireless.carrierapp": {
+    "list": "Carrier",
+    "description": "Boost Config by DISH Network (DishCarrierApp.apk). Applies carrier configuration and settings for Boost Mobile. Safe to remove if you do not need carrier configuration.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.dish.wireless.installer": {
+    "list": "Carrier",
+    "description": "Boost Installer by DISH Network (DishInstallerApp.apk). Installs and updates Boost carrier apps. Bloatware; safe to remove.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.metro.minus1": {
+    "list": "Carrier",
+    "description": "MetroMinusOne for Metro by T-Mobile (MetroMinusOne.apk). Preinstalled Metro promotional/partner app. Safe to remove.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+    "com.metropcs.metrozone": {
+    "list": "Carrier",
+    "description": "metroZone by MetroPCS (MetroZone.apk). Carrier-branded promotional content and portal app. Bloatware; safe to remove.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+    "com.mizmowireless.acctmgt": {
+    "list": "Carrier",
+    "description": "myCricket by Cricket Wireless / AIO (MyCricket.apk). Account management app for Cricket Wireless. Safe to remove if you manage your account another way.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+    "com.motorola.android.coresettingsext.overlay.pnangn": {
+    "list": "Oem",
+    "description": "Motorola Core Settings extension overlay for the pnangn platform (MotoCoreSettingsExtPnangnOverlay.apk). Device-specific resource overlay for core settings on the Motorola pnangn (moto g 5G 2023).",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.android.launcher.overlay.assurance.rcs.apptray": {
+    "list": "Oem",
+    "description": "Motorola launcher overlay (folderAssuranceAppTray_google_rcs.apk). Customizes the launcher app-tray folder for the Assurance Wireless / RCS variant.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.android.launcher.overlay.att": {
+    "list": "Oem",
+    "description": "Motorola launcher overlay for AT&T (MotoLauncherOverlayATT.apk). Customizes the stock launcher for AT&T.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.android.launcher.overlay.att.apptray": {
+    "list": "Oem",
+    "description": "Motorola launcher overlay (FolderAppTray_layout_v02.apk). Customizes the launcher app-tray folder layout for AT&T.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.android.launcher.overlay.boost.apptray": {
+    "list": "Oem",
+    "description": "Motorola launcher overlay (folderBoostAppTray_layout_v02.apk). Customizes the launcher app-tray folder layout for Boost Mobile.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.android.launcher.overlay.cricket.apptray": {
+    "list": "Oem",
+    "description": "Motorola launcher overlay (folderCricketAppTray_layout_v02.apk). Customizes the launcher app-tray folder layout for Cricket Wireless.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.android.launcher.overlay.metropcs.rcs.apptray": {
+    "list": "Oem",
+    "description": "Motorola launcher overlay (folderMetroAppTray_google_rcs.apk). Customizes the launcher app-tray folder for Metro by T-Mobile with Google RCS.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.android.launcher.overlay.mvnos": {
+    "list": "Oem",
+    "description": "Motorola launcher overlay for MVNO carriers (MotoLauncherOverlayMvnos.apk). Customizes the stock launcher for mobile virtual network operators.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.android.launcher.overlay.retail": {
+    "list": "Oem",
+    "description": "Motorola retail launcher overlay (MotoLauncherOverlayRetail.apk). Customizes the stock launcher for retail (unbranded) devices.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.android.launcher.overlay.retail.row": {
+    "list": "Oem",
+    "description": "Motorola retail rest-of-world launcher overlay (MotoLauncherOverlayRetailRow.apk). Customizes the stock launcher for retail devices outside North America.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.android.launcher.overlay.tmo.rcs.apptray": {
+    "list": "Oem",
+    "description": "Motorola launcher overlay (folderTmoAppTray_google_rcs.apk). Customizes the launcher app-tray folder for T-Mobile with Google RCS.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.android.launcher.overlay.tmonosim.rcs.apptray": {
+    "list": "Oem",
+    "description": "Motorola launcher overlay (folderTmoNoSIMAppTray_google_rcs.apk). Customizes the launcher app-tray folder for T-Mobile devices without a SIM.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.android.overlay.tmo": {
+    "list": "Oem",
+    "description": "Motorola framework resource overlay for T-Mobile (MotoFrameworkResOverlayTMO.apk). Customizes framework resources such as carrier name and branding.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.android.overlay.tmo.usku": {
+    "list": "Oem",
+    "description": "Motorola framework resource overlay for T-Mobile USKU (MotoFrameworkResOverlayTMOUSKU.apk). Customizes framework resources for the T-Mobile USKU variant.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.android.providers.settings.overlay.tmo": {
+    "list": "Oem",
+    "description": "Motorola Settings provider overlay for T-Mobile (MotoSettingsProviderOverlayTMO.apk). Customizes Settings provider defaults for T-Mobile.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.android.server.telecom.overlay.gms.boost": {
+    "list": "Oem",
+    "description": "Motorola Telecom overlay for Boost Mobile (MotoTelecommOverlayGmsBOOST.apk). Customizes in-call UI and telephony defaults for Boost Mobile.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.android.server.telecom.overlay.tmo": {
+    "list": "Oem",
+    "description": "Motorola Telecom overlay for T-Mobile (MotoTelecommOverlayTMO.apk). Customizes in-call UI and telephony defaults for T-Mobile.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.android.settings.overlay.att": {
+    "list": "Oem",
+    "description": "Motorola Settings overlay for AT&T (MotoSettingsOverlayATT.apk). Customizes the Settings app for AT&T.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.android.settings.overlay.fps.side": {
+    "list": "Oem",
+    "description": "Motorola Settings overlay for side-mounted fingerprint sensor (MotoSettingsFPSSideOverlay.apk). Adapts Settings UI for the side fingerprint sensor.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.android.settings.overlay.tmo": {
+    "list": "Oem",
+    "description": "Motorola Settings overlay for T-Mobile (MotoSettingsOverlayTMO.apk). Customizes the Settings app for T-Mobile.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.att.sim.extensions": {
+    "list": "Carrier",
+    "description": "AT&T SIM extensions for the Motorola setup wizard (AttSUWSimExtns.apk). Provides AT&T SIM provisioning steps during setup. Safe to remove if you are not on AT&T.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.default.ringtones.overlay.metro.usku": {
+    "list": "Oem",
+    "description": "Motorola sound picker overlay for Metro by T-Mobile (MotoSoundPickerOverlayMetro.apk). Sets Metro-specific default ringtones and notification sounds.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.default.ringtones.overlay.tmo.usku": {
+    "list": "Oem",
+    "description": "Motorola sound picker overlay for T-Mobile (MotoSoundPickerOverlayTMO.apk). Sets T-Mobile-specific default ringtones and notification sounds.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.dynamicvolumeoverlay": {
+    "list": "Oem",
+    "description": "Motorola adaptive volume overlay (MotoAdaptiveVolumeOverlay.apk). Configures dynamic/adaptive volume behaviour.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.launcherconfig.overlay.att": {
+    "list": "Oem",
+    "description": "Motorola launcher configuration overlay for AT&T (LauncherConfig-rro-att.apk). Customizes the stock launcher layout and defaults for AT&T.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.launcherconfig.overlay.attpre": {
+    "list": "Oem",
+    "description": "Motorola launcher configuration overlay for AT&T prepaid (LauncherConfig-rro-attpre.apk). Customizes the stock launcher for AT&T prepaid.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.launcherconfig.overlay.boost": {
+    "list": "Oem",
+    "description": "Motorola launcher configuration overlay for Boost Mobile (LauncherConfig-rro-boost.apk). Customizes the stock launcher for Boost Mobile.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.launcherconfig.overlay.cc": {
+    "list": "Oem",
+    "description": "Motorola launcher configuration overlay (LauncherConfig-rro-cc.apk). Customizes the stock launcher for the CC (carrier-customized) variant.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.launcherconfig.overlay.cricket": {
+    "list": "Oem",
+    "description": "Motorola launcher configuration overlay for Cricket Wireless (LauncherConfig-rro-cricket.apk). Customizes the stock launcher for Cricket.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.launcherconfig.overlay.fi": {
+    "list": "Oem",
+    "description": "Motorola launcher configuration overlay (LauncherConfig-rro-fi.apk). Customizes the stock launcher for the FI variant.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.launcherconfig.overlay.tmo": {
+    "list": "Oem",
+    "description": "Motorola launcher configuration overlay for T-Mobile (LauncherConfig-rro-tmo.apk). Customizes the stock launcher layout and defaults for T-Mobile.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.launcherconfig.overlay.usc": {
+    "list": "Oem",
+    "description": "Motorola launcher configuration overlay for US Cellular (LauncherConfig-rro-usc.apk). Customizes the stock launcher for US Cellular.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.omadm.att": {
+    "list": "Carrier",
+    "description": "DMPlugin - OMA Device Management for AT&T (AttDM.apk). Handles configuration of the device, including first-time provisioning, enabling and disabling features provided by the carrier. Safe to remove if you do not use AT&T carrier services.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+    "com.motorola.omadm.dish": {
+    "list": "Carrier",
+    "description": "DishDM - OMA Device Management for DISH/Boost (DishDM.apk). Handles configuration of the device, including first-time provisioning, enabling and disabling features provided by the carrier. Safe to remove if you do not use DISH/Boost carrier services.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+    "com.motorola.settings": {
+    "list": "Carrier",
+    "description": "SprintSettings by Motorola (SprintSettings.apk). Adds Sprint-specific settings entries to the system Settings app. Safe to remove if you are not on Sprint/T-Mobile.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.setup.overlay.att": {
+    "list": "Oem",
+    "description": "Motorola setup wizard overlay for AT&T (MotoSetupWizardExtOverlayAtt.apk). Customizes the first-boot setup wizard for AT&T.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.setup.overlay.att.simoobe": {
+    "list": "Oem",
+    "description": "Motorola setup wizard overlay for AT&T SIM out-of-box experience (MotoSetupWizardExtOverlayAttSimOobe.apk). Customizes setup for AT&T SIMs.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.setup.overlay.boost": {
+    "list": "Oem",
+    "description": "Motorola setup wizard overlay for Boost Mobile (MotoSetupWizardExtOverlayBoost.apk). Customizes the first-boot setup wizard for Boost Mobile.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.setup.overlay.primaryesim": {
+    "list": "Oem",
+    "description": "Motorola setup wizard overlay for primary eSIM (MotoSetupWizardExtOverlayPrimaryEsim.apk). Customizes the setup wizard for eSIM provisioning.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.setup.overlay.tmo": {
+    "list": "Oem",
+    "description": "Motorola setup wizard overlay for T-Mobile (MotoSetupWizardExtOverlayTmo.apk). Customizes the first-boot setup wizard for T-Mobile.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.sprint.setupext": {
+    "list": "Carrier",
+    "description": "SprintSetupExt (SprintSetupExt.apk). Sprint-specific setup wizard extension. Safe to remove if you are not on Sprint.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.thermalservice.overlay.tmo": {
+    "list": "Oem",
+    "description": "Motorola thermal service overlay for T-Mobile (ThermalServiceOverlayTMO.apk). Adjusts thermal throttling behaviour for T-Mobile devices.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.tmo.settingsext": {
+    "list": "Carrier",
+    "description": "TmoSettingsExt (TmoSettingsExt.apk). T-Mobile-specific settings extension. Safe to remove if you are not on T-Mobile.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.motorola.tmo.setupext": {
+    "list": "Carrier",
+    "description": "TmoSetupExt (TmoSetupExt.apk). T-Mobile-specific setup wizard extension. Safe to remove if you are not on T-Mobile.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.nuance.nmc.sihome.metropcs": {
+    "list": "Carrier",
+    "description": "MyMetro by Nuance (MyMetro.apk). Preinstalled Metro by T-Mobile app. Safe to remove.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+    "com.oem.euiccpartnerapp.overlay.dish": {
+    "list": "Oem",
+    "description": "eUICC partner app overlay for DISH/Boost (EuiccPartnerAppDISHRRO.apk). Customizes the eSIM/eUICC partner app for DISH.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.oem.euiccpartnerapp.overlay.usc": {
+    "list": "Oem",
+    "description": "eUICC partner app overlay for US Cellular (EuiccPartnerAppUSCRRO.apk). Customizes the eSIM/eUICC partner app for US Cellular.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.spectrum.cm.headless": {
+    "list": "Carrier",
+    "description": "Spectrum Mobile by Charter (SpectrumCM.apk). Headless carrier companion app that runs in the background for Spectrum Mobile services. Safe to remove if you do not use Spectrum Mobile.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.tmobile.echolocate.system": {
+    "list": "Carrier",
+    "description": "T-Mobile EchoLocate / TrafficStatsProvider (TrafficStatsProvider.apk). Collects network diagnostics and telemetry for T-Mobile. Safe to remove; may reduce carrier diagnostic capability.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.tmobile.rsuadapter.qualcomm": {
+    "list": "Carrier",
+    "description": "RSU-ADAPTER (RSU-ADAPTER.apk). Qualcomm adapter for T-Mobile Remote SIM Unlock. Safe to remove if you do not plan to request a carrier unlock.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.tmobile.rsuapp": {
+    "list": "Carrier",
+    "description": "Unlock by T-Mobile (TMO_RSU_2.apk). Remote SIM Unlock app used by T-Mobile to process network unlock requests. Safe to remove if you do not plan to request a carrier unlock.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.tmobile.rsusrv": {
+    "list": "Carrier",
+    "description": "TMO-RSU-Sys-Service (RSU-SERVER.apk). System service supporting T-Mobile Remote SIM Unlock. Safe to remove if you do not plan to request a carrier unlock.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+    "com.uscc.ecid": {
+    "list": "Carrier",
+    "description": "Call Guardian by Cequint for US Cellular (CallGuardian.apk). Caller ID and spam identification app. Safe to remove if you do not use it.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
   }
 }
