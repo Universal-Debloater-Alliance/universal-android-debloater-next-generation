@@ -21,7 +21,20 @@ pub struct Config {
 pub struct GeneralSettings {
     pub theme: String,
     pub expert_mode: bool,
+    #[serde(
+        default = "default_backup_folder",
+        skip_serializing_if = "use_portable_backups"
+    )]
     pub backup_folder: PathBuf,
+}
+
+fn default_backup_folder() -> PathBuf {
+    CACHE_DIR.join("backups")
+}
+
+// Recompute the default after the portable folder is moved.
+fn use_portable_backups(_: &Path) -> bool {
+    crate::PORTABLE_DIR.get().is_some()
 }
 
 #[derive(Default, Debug, Clone)]
@@ -48,7 +61,7 @@ impl Default for GeneralSettings {
         Self {
             theme: DEFAULT_THEME.to_string(),
             expert_mode: false,
-            backup_folder: CACHE_DIR.join("backups"),
+            backup_folder: default_backup_folder(),
         }
     }
 }
@@ -86,7 +99,11 @@ impl Config {
 
     #[must_use]
     pub fn load_configuration_file() -> Self {
-        Self::load_from_path(&CONFIG_FILE)
+        let mut config = Self::load_from_path(&CONFIG_FILE);
+        if crate::PORTABLE_DIR.get().is_some() {
+            config.general.backup_folder = default_backup_folder();
+        }
+        config
     }
 
     fn load_from_path(path: &Path) -> Self {
