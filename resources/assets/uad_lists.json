@@ -4745,6 +4745,30 @@
     "labels": [],
     "removal": "Recommended"
   },
+  "com.samsung.android.drivingplus": {
+    "list": "Oem",
+    "description": "Samsung service that provides the Driving Report feature under Digital Wellbeing, showing driving-related activity and reports. Safe to remove if you do not use Driving Report.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+},
+"com.samsung.android.warrantycare": {
+    "list": "Oem",
+    "description": "Samsung service that provides warranty information and access to warranty and device diagnostics features in Settings. Safe to remove if you do not use these features.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+},
+"com.samsung.android.agent.storage": {
+    "list": "Oem",
+    "description": "Samsung Gallery Cloud Sync service. Handles syncing and backing up Gallery photos, videos and albums. Safe to remove if you do not use Gallery Cloud Sync.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+},
   "com.samsung.android.aircommandmanager": {
     "list": "Oem",
     "description": "AirCommandManager (FACM)\nGives you access to signature S Pen features. You can access Air-command anytime you are using your phone by simply taking out the S Pen.\nhttps://www.samsung.com/global/galaxy/what-is/air-command/\n",
