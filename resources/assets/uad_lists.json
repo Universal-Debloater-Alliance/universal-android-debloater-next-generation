@@ -43532,5 +43532,527 @@
     "neededBy": [],
     "labels": [],
     "removal": "Recommended"
+  },
+  "com.android.providers.settings.overlay.tmo": {
+    "list": "Carrier",
+    "description": "T-Mobile runtime resource overlay providing carrier-specific settings and configuration resources used by the settings provider.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Expert"
   }
+,
+  "com.android.wifi.resources.overlay.WifiTmoOverlay": {
+    "list": "Carrier",
+    "description": "T-Mobile runtime resource overlay providing carrier-specific Wi-Fi configuration resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Expert"
+  }
+,
+  "com.aura.oobe.dish": {
+    "list": "Carrier",
+    "description": "Dish Network out-of-box experience app, installed by the Dish carrier configuration. Handles first-time setup and carrier feature enablement.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  }
+,
+  "com.cricketwireless.thescoop": {
+    "list": "Carrier",
+    "description": "Cricket out-of-box app (theSCOOP) installed by the Cricket carrier configuration. Handles first-time setup and carrier feature enablement.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  }
+,
+  "com.dish.vvm": {
+    "list": "Carrier",
+    "description": "Dish Visual Voicemail client.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  }
+,
+  "com.dish.wireless.activation": {
+    "list": "Carrier",
+    "description": "Dish Wireless activation app used during initial device activation and carrier setup.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  }
+,
+  "com.dish.wireless.carrierapp": {
+    "list": "Carrier",
+    "description": "Dish Wireless carrier app (Boost Config) installed by the Dish carrier configuration.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  }
+,
+  "com.dish.wireless.installer": {
+    "list": "Carrier",
+    "description": "Dish Wireless installer (Boost Installer) that installs carrier-supplied packages during activation.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  }
+,
+  "com.metropcs.metrozone": {
+    "list": "Carrier",
+    "description": "MetroPCS MetroZone app installed by the MetroPCS carrier configuration. Handles first-time setup and carrier feature enablement.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  }
+,
+  "com.mizmowireless.acctmgt": {
+    "list": "Carrier",
+    "description": "myCricket account management app installed by the Cricket carrier configuration.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  }
+,
+  "com.motorola.android.launcher.overlay.assurance.rcs.apptray": {
+    "list": "Oem",
+    "description": "Motorola launcher app-tray overlay for the Assurance RCS configuration. Launcher resources only; keep the stock launcher installed for Recents.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.android.launcher.overlay.att": {
+    "list": "Oem",
+    "description": "Motorola launcher overlay for AT&T launcher configuration resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.android.launcher.overlay.att.apptray": {
+    "list": "Oem",
+    "description": "Motorola launcher app-tray overlay for the AT&T configuration. Launcher resources only.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.android.launcher.overlay.boost.apptray": {
+    "list": "Oem",
+    "description": "Motorola launcher app-tray overlay for the Boost configuration. Launcher resources only.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.android.launcher.overlay.cricket.apptray": {
+    "list": "Oem",
+    "description": "Motorola launcher app-tray overlay for the Cricket configuration. Launcher resources only.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.android.launcher.overlay.metropcs.rcs.apptray": {
+    "list": "Oem",
+    "description": "Motorola launcher app-tray overlay for the MetroPCS RCS configuration. Launcher resources only.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.android.launcher.overlay.mvnos": {
+    "list": "Oem",
+    "description": "Motorola launcher overlay for MVNO configuration resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.android.launcher.overlay.retail": {
+    "list": "Oem",
+    "description": "Motorola launcher overlay for retail configuration resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.android.launcher.overlay.retail.row": {
+    "list": "Oem",
+    "description": "Motorola launcher overlay for retail row layout resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.android.launcher.overlay.tmo.rcs.apptray": {
+    "list": "Oem",
+    "description": "Motorola launcher app-tray overlay for the T-Mobile RCS configuration. Launcher resources only.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.android.launcher.overlay.tmonosim.rcs.apptray": {
+    "list": "Oem",
+    "description": "Motorola launcher app-tray overlay for the T-Mobile single-SIM RCS configuration. Launcher resources only.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.android.overlay.tmo": {
+    "list": "Carrier",
+    "description": "Motorola runtime resource overlay for T-Mobile configuration resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Expert"
+  }
+,
+  "com.motorola.android.providers.settings.overlay.tmo": {
+    "list": "Carrier",
+    "description": "Motorola runtime resource overlay providing T-Mobile settings resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Expert"
+  }
+,
+  "com.motorola.android.server.telecom.overlay.gms.boost": {
+    "list": "Carrier",
+    "description": "Motorola telecom overlay for Boost carrier configuration; supplies carrier-aware telecom resources used by Google Play Services telecom.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Expert"
+  }
+,
+  "com.motorola.android.server.telecom.overlay.tmo": {
+    "list": "Carrier",
+    "description": "Motorola telecom overlay for T-Mobile carrier configuration; supplies carrier-aware telecom resources used by Google Play Services telecom.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Expert"
+  }
+,
+  "com.motorola.android.settings.overlay.att": {
+    "list": "Carrier",
+    "description": "Motorola settings overlay for AT&T carrier configuration resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.android.settings.overlay.fps.side": {
+    "list": "Oem",
+    "description": "Motorola settings overlay for the side fingerprint sensor configuration resources. Configuration only.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.android.settings.overlay.tmo": {
+    "list": "Carrier",
+    "description": "Motorola settings overlay for T-Mobile carrier configuration resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.att.sim.extensions": {
+    "list": "Carrier",
+    "description": "Motorola AT&T SIM extension package used for SIM-specific configuration.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.default.ringtones.overlay.metro.usku": {
+    "list": "Oem",
+    "description": "Motorola default ringtone overlay for MetroPCS USKU configuration resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.default.ringtones.overlay.tmo.usku": {
+    "list": "Oem",
+    "description": "Motorola default ringtone overlay for T-Mobile USKU configuration resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.dynamicvolumeoverlay": {
+    "list": "Oem",
+    "description": "Motorola dynamic volume overlay that adjusts volume limits by configuration. Configuration only.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.launcherconfig.overlay.att": {
+    "list": "Oem",
+    "description": "Motorola launcher configuration overlay for AT&T launcher resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.launcherconfig.overlay.attpre": {
+    "list": "Oem",
+    "description": "Motorola launcher configuration overlay for preinstalled AT&T launcher resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.launcherconfig.overlay.boost": {
+    "list": "Oem",
+    "description": "Motorola launcher configuration overlay for Boost launcher resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.launcherconfig.overlay.cc": {
+    "list": "Oem",
+    "description": "Motorola launcher configuration overlay for carrier configuration resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.launcherconfig.overlay.cricket": {
+    "list": "Oem",
+    "description": "Motorola launcher configuration overlay for Cricket launcher resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.launcherconfig.overlay.fi": {
+    "list": "Oem",
+    "description": "Motorola launcher configuration overlay for Google Fi launcher resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.launcherconfig.overlay.tmo": {
+    "list": "Oem",
+    "description": "Motorola launcher configuration overlay for T-Mobile launcher resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.launcherconfig.overlay.usc": {
+    "list": "Oem",
+    "description": "Motorola launcher configuration overlay for US Cellular launcher resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.omadm.att": {
+    "list": "Oem",
+    "description": "OMA Device Management plugin for AT&T (DMPlugin). Handles configuration of the device during provisioning, including APN settings and carrier feature enablement. Most useful only on AT&T devices.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.omadm.dish": {
+    "list": "Oem",
+    "description": "OMA Device Management plugin for Dish (DishDM). Handles device configuration during provisioning and carrier feature enablement. Most useful only on Dish devices.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.setup.overlay.att": {
+    "list": "Carrier",
+    "description": "Motorola setup wizard overlay for AT&T carrier configuration resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.setup.overlay.att.simoobe": {
+    "list": "Carrier",
+    "description": "Motorola setup wizard overlay for AT&T SIM onboarding resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.setup.overlay.boost": {
+    "list": "Carrier",
+    "description": "Motorola setup wizard overlay for Boost carrier configuration resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.setup.overlay.primaryesim": {
+    "list": "Carrier",
+    "description": "Motorola setup wizard overlay for primary eSIM provisioning. Removing it can block eSIM setup.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Expert"
+  }
+,
+  "com.motorola.setup.overlay.tmo": {
+    "list": "Carrier",
+    "description": "Motorola setup wizard overlay for T-Mobile carrier configuration resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.sprint.setupext": {
+    "list": "Carrier",
+    "description": "Motorola Sprint setup extension package used for carrier provisioning during setup.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.thermalservice.overlay.tmo": {
+    "list": "Carrier",
+    "description": "Motorola thermal service overlay for T-Mobile configuration resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Expert"
+  }
+,
+  "com.motorola.tmo.settingsext": {
+    "list": "Carrier",
+    "description": "Motorola T-Mobile settings extension package used for carrier configuration.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.motorola.tmo.setupext": {
+    "list": "Carrier",
+    "description": "Motorola T-Mobile setup extension package used for carrier provisioning during setup.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.oem.euiccpartnerapp.overlay.dish": {
+    "list": "Carrier",
+    "description": "eSIM partner application overlay for Dish carrier configuration resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.oem.euiccpartnerapp.overlay.usc": {
+    "list": "Carrier",
+    "description": "eSIM partner application overlay for US Cellular carrier configuration resources.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.spectrum.cm.headless": {
+    "list": "Carrier",
+    "description": "Spectrum Mobile headless carrier configuration app that applies carrier provisioning and service settings.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  }
+,
+  "com.tmobile.echolocate.system": {
+    "list": "Carrier",
+    "description": "T-Mobile Echolocate system service used for carrier device location and emergency-location features.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  }
+,
+  "com.tmobile.rsuapp": {
+    "list": "Carrier",
+    "description": "T-Mobile RSU SIM-unlock application. Removing it can block SIM unlock; keep if the device is not yet unlocked.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  }
+,
+  "com.tmobile.rsusrv": {
+    "list": "Carrier",
+    "description": "T-Mobile RSU system service used for device provisioning and SIM configuration. Removing it can block SIM unlock or provisioning.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Expert"
+  }
+,
+  "com.uscc.ecid": {
+    "list": "Carrier",
+    "description": "US Cellular Call Guardian caller-ID/spam app (Cequint).",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  }
+
 }
