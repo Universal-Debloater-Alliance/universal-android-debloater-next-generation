@@ -16,8 +16,26 @@ pub mod update;
 pub mod utils;
 
 use std::path::PathBuf;
-use std::sync::LazyLock;
-pub static CONFIG_DIR: LazyLock<PathBuf> =
-    LazyLock::new(|| utils::setup_uad_dir(&dirs::config_dir().expect("Can't detect config dir")));
-pub static CACHE_DIR: LazyLock<PathBuf> =
-    LazyLock::new(|| utils::setup_uad_dir(&dirs::cache_dir().expect("Can't detect cache dir")));
+use std::sync::{LazyLock, OnceLock};
+
+static PORTABLE_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Select local storage at GUI startup, before any settings or logs are opened.
+pub fn init_portable_storage() -> std::io::Result<()> {
+    let mut dir = std::env::current_exe()?;
+    dir.set_file_name("uad");
+    std::fs::create_dir_all(&dir)?;
+    PORTABLE_DIR.set(dir).expect("Storage already initialised");
+    Ok(())
+}
+
+pub static CONFIG_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
+    PORTABLE_DIR.get().cloned().unwrap_or_else(|| {
+        utils::setup_uad_dir(&dirs::config_dir().expect("Can't detect config dir"))
+    })
+});
+pub static CACHE_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
+    PORTABLE_DIR.get().cloned().unwrap_or_else(|| {
+        utils::setup_uad_dir(&dirs::cache_dir().expect("Can't detect cache dir"))
+    })
+});
