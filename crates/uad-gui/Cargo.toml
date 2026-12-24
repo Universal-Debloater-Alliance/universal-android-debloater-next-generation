@@ -18,6 +18,7 @@ default = ["wgpu", "self-update", "img"]
 wgpu = [] # Iced/wgpu is default
 self-update = ["flate2", "tar"]
 no-self-update = []
+portable = []
 img = ["image", "iced/image"]
 
 [dependencies]
@@ -28,7 +29,6 @@ rfd.workspace = true
 dark-light.workspace = true
 fern.workspace = true
 chrono.workspace = true
-dirs.workspace = true
 log.workspace = true
 flate2 = { workspace = true, optional = true }
 tar = { workspace = true, optional = true }

@@ -5,19 +5,33 @@ use fern::{
     colors::{Color, ColoredLevelConfig},
 };
 use log::Record;
-use std::sync::LazyLock;
-use std::{fmt::Arguments, fs::OpenOptions, path::PathBuf};
-use uad_core::utils::setup_uad_dir;
+use std::{fmt::Arguments, fs::OpenOptions};
+use uad_core::CACHE_DIR;
 
 use uad_gui::gui::UadGui;
-
-static CACHE_DIR: LazyLock<PathBuf> =
-    LazyLock::new(|| setup_uad_dir(&dirs::cache_dir().expect("Can't detect cache dir")));
 
 /// Log target of panics, so that the terminal output can leave them out.
 const PANIC_TARGET: &str = "panic";
 
-fn main() -> iced::Result {
+fn main() -> std::process::ExitCode {
+    if let Err(error) = run() {
+        rfd::MessageDialog::new()
+            .set_title("UAD-ng could not start")
+            .set_level(rfd::MessageLevel::Error)
+            .set_description(error.to_string())
+            .show();
+        return std::process::ExitCode::FAILURE;
+    }
+    std::process::ExitCode::SUCCESS
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(all(windows, feature = "portable"))]
+    {
+        uad_core::init_portable_storage().map_err(|error| {
+            format!("Cannot create the uad folder beside the executable. Move UAD-ng to a writable folder. {error}")
+        })?;
+    }
     // Safety: This function is safe to call in a single-threaded program.
     // The exact requirement is: you must ensure that there are no other threads concurrently writing or
     // reading(!) the environment through functions or global variables other than the ones in this module.
@@ -27,16 +41,14 @@ fn main() -> iced::Result {
         std::env::set_var("WGPU_POWER_PREF", "high");
     }
 
-    setup_logger().expect("setup logging");
+    setup_logger()
+        .map_err(|error| format!("Cannot open the log in {}. {error}", CACHE_DIR.display()))?;
     log_panics(|message| log::error!(target: PANIC_TARGET, "{message}"));
-    UadGui::start()
+    UadGui::start()?;
+    Ok(())
 }
 
-/// Sets up logging to a new file in `CACHE_DIR"/uadng.log"`
-/// Also attaches the terminal on Windows machines
-/// '''
-/// match `setup_logger().expect("Error` setting up logger")
-/// '''
+/// Append to the shared cache log and attach the parent console on Windows.
 fn setup_logger() -> Result<(), fern::InitError> {
     #[cfg(target_os = "windows")]
     {
@@ -128,6 +140,8 @@ mod tests {
 
     #[test]
     fn init_logger() {
+        #[cfg(windows)]
+        uad_core::init_portable_storage().unwrap();
         match setup_logger() {
             Ok(()) => (),
             Err(error) => panic!("Error: {error}"),
