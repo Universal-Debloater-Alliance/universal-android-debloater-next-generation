@@ -21,7 +21,7 @@ use uad_core::{
         AdbError, CorePackage, Phone, User, get_android_sdk, run_adb_shell_action,
         supports_disabling, supports_multi_user,
     },
-    utils::{DisplayablePath, Error, NAME, export_packages, generate_backup_name, open_url},
+    utils::{DisplayablePath, Error, export_packages, export_path, generate_backup_name, open_url},
 };
 
 #[derive(Debug, Clone)]
@@ -41,6 +41,23 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             general: Config::load_configuration_file().general,
+            device: DeviceSettings::default(),
+            is_loading: false,
+            modal: None,
+        }
+    }
+}
+
+#[cfg(test)]
+impl Settings {
+    /// Build settings in memory, without the user's configuration or data directories.
+    pub(crate) fn without_user_files() -> Self {
+        Self {
+            general: GeneralSettings {
+                theme: String::new(),
+                expert_mode: false,
+                backup_folder: PathBuf::new(),
+            },
             device: DeviceSettings::default(),
             is_loading: false,
             modal: None,
@@ -430,7 +447,11 @@ impl Settings {
             text("Most unsafe packages are known to bootloop the device if removed.")
                 .style(style::Text::Commentary);
 
-        let choose_backup_descr = text("Note: If you have previous backups, you will need to transfer them manually to newly changed backup folder to be able to use Restore functionality")
+        let choose_backup_descr = text(if cfg!(all(windows, feature = "portable")) {
+            "Backups move with the portable app. Copy previous backups into this folder to restore them."
+        } else {
+            "Copy previous backups to the new folder to restore them."
+        })
             .style(style::Text::Commentary);
 
         let choose_backup_btn = button(text("\u{E930}").font(ICONS))
@@ -438,13 +459,20 @@ impl Settings {
             .on_press(Message::ChooseBackUpFolder)
             .style(style::Button::Primary);
 
-        let choose_backup_row = row![
-            choose_backup_btn,
-            "Choose backup folder",
-            Space::new().width(Length::Fill).height(Length::Shrink),
-            "Current folder: ",
-            text(self.general.backup_folder.to_string_lossy())
-        ]
+        let choose_backup_row = if cfg!(all(windows, feature = "portable")) {
+            row![
+                "Backup folder",
+                text(self.general.backup_folder.to_string_lossy())
+            ]
+        } else {
+            row![
+                choose_backup_btn,
+                "Choose backup folder",
+                Space::new().width(Length::Fill).height(Length::Shrink),
+                "Current folder: ",
+                text(self.general.backup_folder.to_string_lossy())
+            ]
+        }
         .spacing(10)
         .align_y(Alignment::Center);
 
@@ -662,17 +690,17 @@ impl Settings {
             .center_y(Length::Shrink)
             .center_x(Length::Shrink);
 
-        let text_box = row![
-            text(format!(
-                "Exported uninstalled packages into file.\nFile is exported in same directory where {NAME} is located."
-            ))
-            .width(Length::Fill),
+        let text_box = row![text("Exported uninstalled packages.").width(Length::Fill)].padding(20);
+
+        let file_row = row![
+            text(
+                export_path(&generate_backup_name(chrono::Local::now()))
+                    .display()
+                    .to_string()
+            )
+            .style(style::Text::Commentary)
         ]
         .padding(20);
-
-        let file_row =
-            row![text(generate_backup_name(chrono::Local::now())).style(style::Text::Commentary)]
-                .padding(20);
 
         let modal_btn_row = row![
             Space::new().width(Length::Fill).height(Length::Shrink),

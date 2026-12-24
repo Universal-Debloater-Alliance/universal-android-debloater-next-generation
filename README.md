@@ -22,6 +22,12 @@ Everything about UAD-ng (and related stuff) can be found on the Wiki, such as:
 - Weird things OEMs do
 - [Suggested apps for analyzing APKs](https://github.com/Universal-Debloater-Alliance/universal-android-debloater-next-generation/wiki/How-to-contribute#useful-apps)
 
+## Portable Windows GUI
+
+To build the Windows GUI with portable storage, run `cargo build --release --locked -p uad-gui --no-default-features --features wgpu,img,no-self-update,portable`. Standard builds keep using AppData.
+
+Put `target/release/uad-ng.exe` in a writable folder. It keeps settings, logs, the package list, exports and backups in a sibling `uad` folder. Move both together. To reuse existing data, copy `%APPDATA%\uad\config.toml` and your backups into `uad` and `uad\backups` respectively. Portable builds ignore saved backup paths and do not check for app updates or install them. To update, build the new version and replace the executable. ADB manages its own files.
+
 ## Privacy
 
 UAD-ng does not collect or transmit any user data. The only external connections are `GET` requests to GitHub for fetching the [package list](https://github.com/Universal-Debloater-Alliance/universal-android-debloater-next-generation/blob/main/resources/assets/uad_lists.json) ([crates/uad-core/src/uad_lists.rs](crates/uad-core/src/uad_lists.rs)) and checking for updates ([crates/uad-core/src/update.rs](crates/uad-core/src/update.rs)).
