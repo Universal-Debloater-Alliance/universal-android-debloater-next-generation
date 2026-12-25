@@ -156,17 +156,19 @@ pub enum Removal {
     Recommended,
     Advanced,
     Expert,
+    AllButUnsafe,
     Unsafe,
     Unlisted,
     All,
 }
 
 impl Removal {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::All,
         Self::Recommended,
         Self::Advanced,
         Self::Expert,
+        Self::AllButUnsafe,
         Self::Unsafe,
         Self::Unlisted,
     ];
@@ -185,6 +187,7 @@ impl Removal {
             Self::Recommended => "Recommended",
             Self::Advanced => "Advanced",
             Self::Expert => "Expert",
+            Self::AllButUnsafe => "All but Unsafe",
             Self::Unsafe => "Unsafe",
             Self::Unlisted => "Unlisted",
         }
@@ -329,6 +332,24 @@ mod tests {
         let downloaded = parse_and_cache_list(TEST_LIST, dir.path()).unwrap();
         assert!(downloaded.contains_key("com.example.app"));
         assert!(dir.path().is_dir());
+    }
+
+    #[test]
+    fn removal_filter_all_but_unsafe_is_listed_after_expert() {
+        assert_eq!(
+            Removal::ALL,
+            [
+                Removal::All,
+                Removal::Recommended,
+                Removal::Advanced,
+                Removal::Expert,
+                Removal::AllButUnsafe,
+                Removal::Unsafe,
+                Removal::Unlisted,
+            ]
+        );
+        assert_eq!(Removal::AllButUnsafe.as_str(), "All but Unsafe");
+        assert!(!Removal::CATEGORIES.contains(&Removal::AllButUnsafe));
     }
 
     #[test]
