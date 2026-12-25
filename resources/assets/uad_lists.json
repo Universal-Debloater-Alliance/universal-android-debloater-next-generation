@@ -25908,8 +25908,8 @@
     "labels": []
   },
   "com.vivo.upslide": {
-    "description": "System navigation\nNeeded for secure and smart things.",
-    "removal": "Recommended",
+    "description": "System navigation\nNeeded for secure and smart things.\nProvides the gesture navigation settings. On a Vivo Y15s (V2125), removing it broke those settings; restoring it brought them back.",
+    "removal": "Expert",
     "list": "Oem",
     "dependencies": [],
     "neededBy": [],
@@ -37893,11 +37893,11 @@
   },
   "com.vivo.simplelauncher": {
     "list": "Oem",
-    "description": "Simple launcher, Simple View.",
+    "description": "Simple launcher, Simple View.\nOn a Vivo Y15s (V2125), removing it broke gesture navigation; restoring it fixed it.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
-    "removal": "Recommended"
+    "removal": "Expert"
   },
   "com.vivo.card": {
     "list": "Oem",
