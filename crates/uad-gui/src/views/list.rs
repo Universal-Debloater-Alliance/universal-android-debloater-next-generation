@@ -757,7 +757,10 @@ impl List {
             .filter(|(_, p)| {
                 (list_filter == UadList::All || p.list == list_filter)
                     && (package_filter == PackageState::All || p.state == package_filter)
-                    && (removal_filter == Removal::All || p.removal == removal_filter)
+                    && (removal_filter == Removal::All
+                        || p.removal == removal_filter
+                        || (removal_filter == Removal::AllButUnsafe
+                            && p.removal != Removal::Unsafe))
                     && (self.input_value.is_empty()
                         || matches_search(&p.name, &self.input_value, Some(&p.description)))
             })
