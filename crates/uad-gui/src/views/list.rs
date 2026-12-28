@@ -145,7 +145,7 @@ impl List {
             Message::LoadPhonePackages(payload) => {
                 self.on_load_phone_packages(payload, selected_device, list_update_state)
             }
-            Message::ApplyFilters(packages) => self.on_apply_filters(packages),
+            Message::ApplyFilters(packages) => self.on_apply_filters(packages, selected_device),
             Message::DismissFallbackNotifications => self.on_dismiss_fallback_notifications(),
             Message::ToggleAllSelected(selected) => {
                 self.on_toggle_all_selected(selected, settings, selected_device, list_update_state)
@@ -881,14 +881,21 @@ impl List {
         )
     }
 
-    fn on_apply_filters(&mut self, packages: Vec<Vec<PackageRow>>) -> Task<Message> {
-        let i_user = self.selected_user.unwrap_or_default().index;
+    fn on_apply_filters(
+        &mut self,
+        packages: Vec<Vec<PackageRow>>,
+        selected_device: &Phone,
+    ) -> Task<Message> {
+        let user = selected_device
+            .default_user()
+            // `packages` could have been fetched from a previously selected device
+            .filter(|u| u.index < packages.len())
+            .unwrap_or_default();
         self.phone_packages = packages;
-        self.filtered_packages = (0..self.phone_packages[i_user].len()).collect();
         self.selected_removal = Some(Removal::Recommended);
         self.selected_package_state = Some(PackageState::Enabled);
         self.selected_list = Some(UadList::All);
-        self.selected_user = Some(User::default());
+        self.selected_user = Some(user);
         self.fallback_notifications.clear();
         Self::filter_package_lists(self);
         self.loading_state = LoadingState::Ready;
@@ -1590,4 +1597,87 @@ fn recap<'a>(settings: &Settings, recap: &SummaryEntry) -> Element<'a, Message, 
     .height(45)
     .style(style::Container::Frame)
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn packages(name: &str) -> Vec<PackageRow> {
+        vec![PackageRow::new(
+            name,
+            "",
+            Removal::Recommended,
+            PackageState::Enabled,
+            UadList::Aosp,
+            false,
+            false,
+        )]
+    }
+
+    fn phone(user_ids: &[u16]) -> Phone {
+        Phone {
+            user_list: user_ids
+                .iter()
+                .enumerate()
+                .map(|(index, &id)| User {
+                    id,
+                    index,
+                    ..User::default()
+                })
+                .collect(),
+            ..Phone::default()
+        }
+    }
+
+    fn apply(list: &mut List, packages: Vec<Vec<PackageRow>>, mut phone: Phone) {
+        let _ = list.update(
+            &mut Settings::default(),
+            &mut phone,
+            &mut UadListState::default(),
+            Message::ApplyFilters(packages),
+        );
+    }
+
+    /// Name of the first package on screen
+    fn shown(list: &List) -> &str {
+        let user = list.selected_user.expect("a user must be selected");
+        &list.phone_packages[user.index][list.filtered_packages[0]].name
+    }
+
+    #[test]
+    fn shows_packages_of_user_0_at_any_index() {
+        let mut list = List::default();
+        apply(
+            &mut list,
+            vec![packages("work"), packages("owner")],
+            phone(&[10, 0]),
+        );
+        assert_eq!(list.selected_user.map(|u| (u.id, u.index)), Some((0, 1)));
+        assert_eq!(shown(&list), "owner");
+    }
+
+    #[test]
+    fn selection_does_not_outlive_its_device() {
+        let mut list = List::default();
+        let first_phone = phone(&[0, 10]);
+        let work = first_phone.user_list[1];
+        apply(
+            &mut list,
+            vec![packages("owner"), packages("work")],
+            first_phone,
+        );
+        let _ = list.on_user_selected(work);
+        assert_eq!(shown(&list), "work");
+
+        apply(&mut list, vec![packages("other")], phone(&[0]));
+        assert_eq!(shown(&list), "other");
+    }
+
+    #[test]
+    fn packages_of_another_device_do_not_panic() {
+        let mut list = List::default();
+        apply(&mut list, vec![packages("other")], phone(&[10, 0]));
+        assert_eq!(shown(&list), "other");
+    }
 }

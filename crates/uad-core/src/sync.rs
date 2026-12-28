@@ -31,6 +31,21 @@ impl Default for Phone {
     }
 }
 
+impl Phone {
+    /// The user to select when the user of UAD hasn't chosen one:
+    /// user 0 wherever it is in `user_list`, else a running user, else the first one.
+    #[must_use]
+    pub fn default_user(&self) -> Option<User> {
+        let users = &self.user_list;
+        users
+            .iter()
+            .find(|u| u.id == 0)
+            .or_else(|| users.iter().find(|u| u.running))
+            .or_else(|| users.first())
+            .copied()
+    }
+}
+
 impl std::fmt::Display for Phone {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.model)
@@ -38,12 +53,24 @@ impl std::fmt::Display for Phone {
 }
 
 /// `UserInfo` but relevant to UAD
-#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Default, Debug, Clone, Copy)]
 pub struct User {
     pub id: u16,
     pub index: usize,
     pub protected: bool,
+    /// Whether the user was running when the list was fetched
+    pub running: bool,
 }
+
+/// Android identifies users by `id` alone. The other fields depend on where the
+/// `User` came from: those read from a backup file don't know their `index` or state.
+impl PartialEq for User {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl Eq for User {}
 
 impl std::fmt::Display for User {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -449,6 +476,7 @@ pub fn list_users_idx_prot(device_serial: &str) -> Vec<User> {
                             id,
                             index: i,
                             protected: is_protected_user(id, device_serial),
+                            running: user.was_running(),
                         }
                     })
                     .collect()
@@ -658,5 +686,47 @@ pub fn attempt_fallback(
         _ => Err(format!(
             "No fallback available for wanted state {wanted_state:?} and actual state {actual_state:?}"
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `(id, running)` of each user, in the order the device lists them
+    fn phone(users: &[(u16, bool)]) -> Phone {
+        Phone {
+            user_list: users
+                .iter()
+                .enumerate()
+                .map(|(index, &(id, running))| User {
+                    id,
+                    index,
+                    protected: false,
+                    running,
+                })
+                .collect(),
+            ..Phone::default()
+        }
+    }
+
+    fn default_index(users: &[(u16, bool)]) -> Option<usize> {
+        phone(users).default_user().map(|u| u.index)
+    }
+
+    #[test]
+    fn default_user_is_user_0_at_any_index() {
+        assert_eq!(default_index(&[(0, true), (10, true)]), Some(0));
+        assert_eq!(
+            default_index(&[(10, true), (11, false), (0, false)]),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn default_user_without_user_0() {
+        assert_eq!(default_index(&[(10, false), (11, true)]), Some(1));
+        assert_eq!(default_index(&[(10, false), (11, false)]), Some(0));
+        assert_eq!(default_index(&[]), None);
     }
 }

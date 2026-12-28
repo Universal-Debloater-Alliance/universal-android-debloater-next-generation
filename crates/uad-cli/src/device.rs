@@ -42,6 +42,7 @@ pub fn get_user(device: &Phone, user_id: Option<u16>) -> Result<User, Box<dyn st
             id: uid,
             index: 0,
             protected: false,
+            running: false,
         })
     }
 }

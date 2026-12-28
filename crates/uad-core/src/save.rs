@@ -86,6 +86,7 @@ pub fn list_available_backup_user(backup: DisplayablePath) -> Vec<User> {
                     id: u.id,
                     index: 0,
                     protected: false,
+                    running: false,
                 })
                 .collect(),
             Err(e) => {
