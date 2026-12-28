@@ -90,7 +90,9 @@ impl Phone {
         let actual = read_state()?;
         if reinstalled && actual == Some(PackageState::Disabled) {
             let commands = request_builder(&["pm enable"], name, user_id.map(|_| user));
-            if let Err(mut refusal) = execute_first_command(&commands, self) {
+            if let Err(mut refusal) = execute_first_command(&commands, |action| {
+                AdbCommand::new().shell(&self.adb_id).raw(action)
+            }) {
                 if let Err(error) = read_state() {
                     use std::fmt::Write;
                     let _ = write!(
@@ -245,9 +247,11 @@ pub fn run_adb_shell_action<S: AsRef<str>>(
     device_serial: S,
     action: &str,
 ) -> Result<String, AdbError> {
-    let serial = device_serial.as_ref();
+    check_shell_action(action, AdbCommand::new().shell(device_serial).raw(action))
+}
 
-    let diagnostic = match AdbCommand::new().shell(serial).raw(action) {
+fn check_shell_action(action: &str, reply: Result<String, String>) -> Result<String, AdbError> {
+    let diagnostic = match reply {
         Ok(output) if !crate::adb::command_failed(&output) => {
             info!("{action} -> {output}");
             return Ok(output);
@@ -752,9 +756,12 @@ fn package_with_state(package: &CorePackage, state: PackageState) -> CorePackage
 }
 
 /// Executes the first available command and returns the result.
-fn execute_first_command(commands: &[String], phone: &Phone) -> Result<(), AdbError> {
+fn execute_first_command(
+    commands: &[String],
+    shell: impl FnOnce(&str) -> Result<String, String>,
+) -> Result<(), AdbError> {
     let command = commands.first().ok_or("No command available")?;
-    run_adb_shell_action(&phone.adb_id, command).map(|_| ())
+    check_shell_action(command, shell(command)).map(|_| ())
 }
 
 /// Attempt fallback action when package state verification fails
@@ -796,12 +803,25 @@ pub fn run_fallback_commands(
     user: User,
     phone: &Phone,
 ) -> Result<(PackageState, &'static str), AdbError> {
+    run_fallback_commands_with(package, wanted_state, actual_state, user, phone, |action| {
+        AdbCommand::new().shell(&phone.adb_id).raw(action)
+    })
+}
+
+fn run_fallback_commands_with(
+    package: &CorePackage,
+    wanted_state: PackageState,
+    actual_state: PackageState,
+    user: User,
+    phone: &Phone,
+    mut shell: impl FnMut(&str) -> Result<String, String>,
+) -> Result<(PackageState, &'static str), AdbError> {
     match (wanted_state, actual_state) {
         // Case 1: Tried to uninstall but package was reinstalled -> disable it
         (PackageState::Uninstalled, PackageState::Enabled) => {
             let pkg = package_with_state(package, PackageState::Enabled);
             let commands = apply_pkg_state_commands(&pkg, PackageState::Disabled, user, phone)?;
-            execute_first_command(&commands, phone)
+            execute_first_command(&commands, shell)
                 .map_err(|e| e.with_context("Failed to disable package"))?;
             Ok((
                 PackageState::Disabled,
@@ -813,7 +833,7 @@ pub fn run_fallback_commands(
         (PackageState::Disabled, PackageState::Enabled) => {
             let pkg = package_with_state(package, PackageState::Enabled);
             let commands = apply_pkg_state_commands(&pkg, PackageState::Uninstalled, user, phone)?;
-            execute_first_command(&commands, phone)
+            execute_first_command(&commands, shell)
                 .map_err(|e| e.with_context("Failed to uninstall"))?;
 
             Ok((
@@ -836,7 +856,7 @@ pub fn run_fallback_commands(
                 // Some devices lack install-existing, and older versions omit it from help.
                 // With no package argument, Android validates the command without changing a package.
                 let probe = format!("cmd package install-existing --user {}", user.id);
-                let reply = match AdbCommand::new().shell(&phone.adb_id).raw(&probe) {
+                let reply = match shell(&probe) {
                     Ok(reply) | Err(reply) => reply,
                 };
                 if !reply
@@ -853,9 +873,9 @@ pub fn run_fallback_commands(
                 apply_pkg_state_commands(&pkg, PackageState::Uninstalled, user, phone)?
             };
 
-            execute_first_command(&uninstall_cmds, phone)
+            execute_first_command(&uninstall_cmds, &mut shell)
                 .map_err(|e| e.with_context("Failed to uninstall for reinstall"))?;
-            execute_first_command(&enable_cmds, phone)
+            execute_first_command(&enable_cmds, shell)
                 .map_err(|e| e.with_context("Failed to reinstall package"))?;
             Ok((
                 PackageState::Enabled,
@@ -913,6 +933,82 @@ mod tests {
             java.lang.SecurityException: Shell cannot change component state for null to 1";
         let error = AdbError::from_action(action, diagnostic.to_owned());
         assert_eq!(error.to_string(), format!("{action} -> {diagnostic}"));
+    }
+
+    const PROBE: &str = "cmd package install-existing --user 10";
+    const SUPPORTED: &str = "Error: package name not specified";
+    const UNINSTALL: &str = "pm uninstall -k --user 10 com.example.app";
+    const REINSTALL: &str = "cmd package install-existing --user 10 com.example.app";
+
+    fn enable_recovery(
+        replies: &[Result<&str, &str>],
+    ) -> (Vec<String>, Result<PackageState, AdbError>) {
+        let phone = Phone {
+            android_sdk: 35,
+            ..Phone::default()
+        };
+        let user = User {
+            id: 10,
+            index: 1,
+            protected: false,
+        };
+        let package = CorePackage {
+            name: "com.example.app".into(),
+            description: String::new(),
+            removal: crate::uad_lists::Removal::Recommended,
+            state: PackageState::Disabled,
+            list: crate::uad_lists::UadList::Misc,
+        };
+        let mut commands = Vec::new();
+        let mut replies = replies.iter().copied();
+        let result = run_fallback_commands_with(
+            &package,
+            PackageState::Enabled,
+            PackageState::Disabled,
+            user,
+            &phone,
+            |command| {
+                commands.push(command.to_owned());
+                replies
+                    .next()
+                    .expect("unexpected ADB command")
+                    .map(str::to_owned)
+                    .map_err(str::to_owned)
+            },
+        );
+        (commands, result.map(|(state, _)| state))
+    }
+
+    #[test]
+    fn enable_recovery_skips_uninstall_without_confirmed_reinstall_support() {
+        for reply in [
+            Err("Unknown command: install-existing"),
+            Err("error: device offline"),
+            Ok("Error: package name not specified\nUnexpected output"),
+        ] {
+            let (commands, result) = enable_recovery(&[reply]);
+            assert!(result.is_err(), "{reply:?}");
+            assert_eq!(commands, [PROBE]);
+        }
+    }
+
+    #[test]
+    fn enable_recovery_keeps_data_and_reinstalls_for_the_same_user() {
+        for reply in [Err(SUPPORTED), Ok(SUPPORTED)] {
+            let (commands, result) = enable_recovery(&[reply, Ok("Success"), Ok("Success")]);
+            assert_eq!(result.unwrap(), PackageState::Enabled);
+            assert_eq!(commands, [PROBE, UNINSTALL, REINSTALL]);
+        }
+    }
+
+    #[test]
+    fn enable_recovery_stops_if_uninstall_is_refused() {
+        let (commands, result) = enable_recovery(&[
+            Err(SUPPORTED),
+            Ok("Failure [DELETE_FAILED_USER_RESTRICTED]"),
+        ]);
+        assert!(result.is_err());
+        assert_eq!(commands, [PROBE, UNINSTALL]);
     }
 
     #[test]
