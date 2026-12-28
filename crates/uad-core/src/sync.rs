@@ -86,8 +86,28 @@ pub fn run_adb_shell_action<S: AsRef<str>>(
     }
 }
 
+/// Output of `pm uninstall --user N` for a system app on Android 17+ (SDK 37),
+/// which now refuses per-user system-app removal unless the caller is root.
+/// The check lives in `PackageManagerShellCommand.runUninstall`.
+const UNINSTALL_ROOT_ONLY: &str = "only root can delete system app for a particular user";
+
+/// `true` if `err` is Android 17's refusal to uninstall a system app without root.
+/// Callers treat it as a soft failure so the disable fallback can run.
+#[must_use]
+pub fn is_uninstall_root_only(err: &str) -> bool {
+    err.contains(UNINSTALL_ROOT_ONLY)
+}
+
 /// Convert common OEM-specific ADB error messages into user-friendly explanations.
 fn make_friendly_error_message(error_output: &str, action: &str) -> String {
+    if is_uninstall_root_only(error_output) {
+        return format!(
+            "{action} -> {error_output}\n\
+            Android 17 only lets root uninstall system apps for a single user.\n\
+            Tip: Disable the package instead (`pm disable-user` still works on most devices)."
+        );
+    }
+
     // Common Samsung errors
     if error_output.contains("DELETE_FAILED_USER_RESTRICTED") {
         return format!(
@@ -616,6 +636,12 @@ pub fn attempt_fallback(
                 .map_err(|e| format!("Failed to disable package: {e}"))
         }
 
+        // Case 1b: Tried to uninstall but the device refused (e.g. Android 17 system app)
+        // and the package was already disabled -> leave it disabled
+        (PackageState::Uninstalled, PackageState::Disabled) => {
+            Ok("package could not be uninstalled, left it disabled".to_string())
+        }
+
         // Case 2: Tried to disable but package re-enabled itself -> try uninstall
         (PackageState::Disabled, PackageState::Enabled) => {
             let pkg = package_with_state(package, PackageState::Enabled);
@@ -658,5 +684,50 @@ pub fn attempt_fallback(
         _ => Err(format!(
             "No fallback available for wanted state {wanted_state:?} and actual state {actual_state:?}"
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::uad_lists::{Removal, UadList};
+
+    const A17_REFUSAL: &str = "Failure [only root can delete system app for a particular user]";
+
+    #[test]
+    fn detects_android_17_uninstall_refusal() {
+        assert!(is_uninstall_root_only(A17_REFUSAL));
+        assert!(!is_uninstall_root_only(
+            "Failure [DELETE_FAILED_INTERNAL_ERROR]"
+        ));
+        assert!(!is_uninstall_root_only("Success"));
+    }
+
+    #[test]
+    fn friendly_message_keeps_action_and_explains_android_17() {
+        let action = "pm uninstall --user 0 com.android.egg";
+        let msg = make_friendly_error_message(A17_REFUSAL, action);
+        assert!(msg.starts_with(action));
+        assert!(is_uninstall_root_only(&msg));
+        assert!(msg.contains("Android 17"));
+    }
+
+    #[test]
+    fn fallback_leaves_already_disabled_package_alone() {
+        let pkg = CorePackage {
+            name: "com.android.egg".to_string(),
+            description: String::new(),
+            removal: Removal::All,
+            state: PackageState::Disabled,
+            list: UadList::Unlisted,
+        };
+        let res = attempt_fallback(
+            &pkg,
+            PackageState::Uninstalled,
+            PackageState::Disabled,
+            User::default(),
+            &Phone::default(),
+        );
+        assert!(res.is_ok());
     }
 }

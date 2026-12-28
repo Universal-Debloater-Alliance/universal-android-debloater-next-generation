@@ -1126,6 +1126,8 @@ impl List {
                                 };
 
                                 let (notification, new_state) = match fallback_result {
+                                    // the fallback changed the state, so read it back instead of
+                                    // showing the pre-fallback one
                                     Ok(fallback_action) => (
                                         Some(format!(
                                             "Package '{pkg_name}' was {} but {} instead. Fallback: {fallback_action}",
@@ -1137,7 +1139,12 @@ impl List {
                                             },
                                             state_description
                                         )),
-                                        actual_state,
+                                        uad_core::sync::verify_package_state(
+                                            &pkg_name,
+                                            device.adb_id.as_str(),
+                                            Some(user_id),
+                                        )
+                                        .unwrap_or(actual_state),
                                     ),
                                     Err(err) => (
                                         Some(format!(
@@ -1542,8 +1549,15 @@ fn run_adb_action_with_before_states(
     );
     p_info.before_cross_user_states = before_states;
     // Run the ADB action
-    uad_core::sync::run_adb_shell_action(device_serial, action)?;
-    Ok(p_info)
+    match uad_core::sync::run_adb_shell_action(device_serial, action) {
+        // Android 17 refuses to uninstall system apps without root. Treat it as a soft
+        // failure so `on_verify_and_fallback` sees the package still enabled and disables it.
+        Err(AdbError::Generic(err)) if uad_core::sync::is_uninstall_root_only(&err) => {
+            warn!("{err}");
+            Ok(p_info)
+        }
+        res => res.map(|_| p_info),
+    }
 }
 
 fn recap<'a>(settings: &Settings, recap: &SummaryEntry) -> Element<'a, Message, Theme, Renderer> {
