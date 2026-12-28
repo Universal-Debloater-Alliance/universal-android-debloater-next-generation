@@ -21,7 +21,20 @@ pub struct Config {
 pub struct GeneralSettings {
     pub theme: String,
     pub expert_mode: bool,
+    #[serde(
+        default = "default_backup_folder",
+        skip_serializing_if = "use_portable_backups"
+    )]
     pub backup_folder: PathBuf,
+}
+
+fn default_backup_folder() -> PathBuf {
+    CACHE_DIR.join("backups")
+}
+
+// Recompute the default after the portable folder is moved.
+fn use_portable_backups(_: &Path) -> bool {
+    crate::PORTABLE_DIR.get().is_some()
 }
 
 #[derive(Default, Debug, Clone)]
@@ -48,7 +61,7 @@ impl Default for GeneralSettings {
         Self {
             theme: DEFAULT_THEME.to_string(),
             expert_mode: false,
-            backup_folder: CACHE_DIR.join("backups"),
+            backup_folder: default_backup_folder(),
         }
     }
 }
@@ -84,23 +97,39 @@ impl Config {
         fs::write(path, toml).expect("Could not write config file to disk!");
     }
 
+    /// Panics if the default configuration is needed but cannot be written.
     #[must_use]
     pub fn load_configuration_file() -> Self {
-        Self::load_from_path(&CONFIG_FILE)
+        Self::try_load_configuration_file().expect("Could not write config file to disk!")
     }
 
-    fn load_from_path(path: &Path) -> Self {
+    /// Load the configuration, replacing a missing or invalid file with defaults.
+    pub fn try_load_configuration_file() -> std::io::Result<Self> {
+        let mut config = Self::load_from_path(&CONFIG_FILE)?;
+        if crate::PORTABLE_DIR.get().is_some() {
+            config.general.backup_folder = default_backup_folder();
+        }
+        Ok(config)
+    }
+
+    fn load_from_path(path: &Path) -> std::io::Result<Self> {
         match fs::read_to_string(path) {
             Ok(s) => match toml::from_str(&s) {
-                Ok(config) => return config,
+                Ok(config) => return Ok(config),
                 Err(e) => error!("Invalid config file: `{e}`"),
             },
             Err(e) => error!("Failed to read config file: `{e}`"),
         }
         error!("Restoring default config file");
-        let toml = toml::to_string(&Self::default()).unwrap();
-        fs::write(path, toml).expect("Could not write config file to disk!");
-        Self::default()
+        let config = Self::default();
+        let toml = toml::to_string(&config).unwrap();
+        fs::write(path, toml).map_err(|error| {
+            std::io::Error::new(
+                error.kind(),
+                format!("Cannot write the settings to {}. {error}", path.display()),
+            )
+        })?;
+        Ok(config)
     }
 }
 
@@ -115,7 +144,7 @@ mod tests {
     fn missing_config_creates_defaults_in_the_requested_directory() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        let config = Config::load_from_path(&path);
+        let config = Config::load_from_path(&path).unwrap();
         let saved: Config = toml::from_str(&fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(config.general.theme, DEFAULT_THEME);
         assert_eq!(saved.general.theme, DEFAULT_THEME);
@@ -138,7 +167,7 @@ disable_mode = true
 multi_user_mode = false
 "#;
         fs::write(&path, contents).unwrap();
-        let config = Config::load_from_path(&path);
+        let config = Config::load_from_path(&path).unwrap();
         assert_eq!(config.general.theme, "Light");
         assert!(config.general.expert_mode);
         assert_eq!(config.general.backup_folder, Path::new("custom-backups"));
@@ -152,10 +181,20 @@ multi_user_mode = false
         let dir = tempdir().unwrap();
         let path = dir.path().join("config.toml");
         fs::write(&path, "invalid = [").unwrap();
-        let config = Config::load_from_path(&path);
+        let config = Config::load_from_path(&path).unwrap();
         assert_eq!(config.general.theme, DEFAULT_THEME);
         let saved: Config = toml::from_str(&fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(saved.general.theme, DEFAULT_THEME);
+    }
+
+    #[test]
+    fn unwritable_default_config_returns_an_error_with_its_path() {
+        let dir = tempdir().unwrap();
+        // A folder in place of the file can be neither read nor written.
+        let path = dir.path().join("config.toml");
+        fs::create_dir(&path).unwrap();
+        let error = Config::load_from_path(&path).unwrap_err();
+        assert!(error.to_string().contains(&path.display().to_string()));
     }
 
     #[test]
@@ -176,7 +215,7 @@ multi_user_mode = false
         };
         config.save_device_settings_to_path(device, general, &path);
 
-        let saved = Config::load_from_path(&path);
+        let saved = Config::load_from_path(&path).unwrap();
         assert_eq!(saved.devices.len(), 1);
         assert_eq!(saved.devices[0].device_id, "test-device");
         assert!(saved.devices[0].disable_mode);
@@ -211,7 +250,7 @@ multi_user_mode = false
         };
         config.save_device_settings_to_path(device, GeneralSettings::default(), &path);
 
-        let saved = Config::load_from_path(&path);
+        let saved = Config::load_from_path(&path).unwrap();
         assert_eq!(saved.devices.len(), 2);
         assert_eq!(saved.devices[0].device_id, "other-device");
         assert!(saved.devices[0].multi_user_mode);

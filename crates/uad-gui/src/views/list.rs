@@ -10,7 +10,7 @@ use uad_core::uad_lists::{
     Opposite, PackageHashMap, PackageState, Removal, UadList, UadListState, load_debloat_lists,
 };
 use uad_core::utils::{
-    EXPORT_FILE_NAME, NAME, export_selection, fetch_packages, matches_search, open_url,
+    EXPORT_FILE_NAME, NAME, export_path, export_selection, fetch_packages, matches_search, open_url,
 };
 
 use crate::views::settings::Settings;
@@ -486,11 +486,14 @@ impl List {
                 .center_y(Length::Shrink)
                 .center_x(Length::Shrink);
 
-            let text_box = row![
-                text(format!("Exported current selection into file.\nFile is exported in same directory where {NAME} is located.")).width(Length::Fill),
-            ].padding(20);
+            let text_box =
+                row![text("Exported the current selection.").width(Length::Fill)].padding(20);
 
-            let file_row = row![text(EXPORT_FILE_NAME).style(style::Text::Commentary)].padding(20);
+            let file_row = row![
+                text(export_path(EXPORT_FILE_NAME).display().to_string())
+                    .style(style::Text::Commentary)
+            ]
+            .padding(20);
 
             let modal_btn_row = row![
                 Space::new().width(Length::Fill).height(Length::Shrink),

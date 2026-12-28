@@ -131,14 +131,16 @@ pub fn fetch_packages(
     user_package
 }
 
-#[must_use]
-pub fn setup_uad_dir(dir: &Path) -> PathBuf {
+/// Create the `uad` folder in `dir`. Errors include the path of the folder.
+pub fn setup_uad_dir(dir: &Path) -> std::io::Result<PathBuf> {
     let dir = dir.join("uad");
-    if let Err(e) = fs::create_dir_all(&dir) {
-        error!("Can't create directory: {}", dir.display());
-        panic!("{e}");
-    }
-    dir
+    fs::create_dir_all(&dir).map_err(|error| {
+        std::io::Error::new(
+            error.kind(),
+            format!("Cannot create the folder {}. {error}", dir.display()),
+        )
+    })?;
+    Ok(dir)
 }
 
 /// Open a directory or file with the system's default file manager.
@@ -191,12 +193,18 @@ pub fn format_diff_time_from_now(date: DateTime<Utc>) -> String {
     }
 }
 
-/// Export selected package names.
-/// File will be saved in same directory where UAD-ng is located.
+#[must_use]
+pub fn export_path(name: &str) -> PathBuf {
+    crate::PORTABLE_DIR
+        .get()
+        .map_or_else(|| PathBuf::from(name), |dir| dir.join(name))
+}
+
+/// Export selected package names to the portable folder or the working directory.
 pub fn export_selection(package_names: &[String]) -> Result<bool, String> {
     let selected = package_names.join("\n");
 
-    match fs::write(EXPORT_FILE_NAME, selected) {
+    match fs::write(export_path(EXPORT_FILE_NAME), selected) {
         Ok(()) => Ok(true),
         Err(err) => Err(err.to_string()),
     }
@@ -233,7 +241,7 @@ impl fmt::Display for DisplayablePath {
 pub fn export_packages(user: User, phone_packages: &[Vec<CorePackage>]) -> Result<bool, String> {
     let backup_file = generate_backup_name(chrono::Local::now());
 
-    let file = fs::File::create(backup_file).map_err(|err| err.to_string())?;
+    let file = fs::File::create(export_path(&backup_file)).map_err(|err| err.to_string())?;
     let mut wtr = Writer::from_writer(file);
 
     wtr.write_record(["Package Name", "Description"])
@@ -295,5 +303,15 @@ mod tests {
             generate_backup_name(chrono::Utc.timestamp_millis_opt(0).unwrap()),
             "uninstalled_packages_19700101.csv".to_string()
         );
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used, reason = "a failed unwrap fails the test")]
+    fn blocked_data_folder_returns_an_error_with_its_path() {
+        let base = tempfile::tempdir().unwrap();
+        let blocked = base.path().join("uad");
+        fs::write(&blocked, "").unwrap();
+        let error = setup_uad_dir(base.path()).unwrap_err();
+        assert!(error.to_string().contains(&blocked.display().to_string()));
     }
 }

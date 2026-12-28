@@ -124,6 +124,8 @@ impl About {
         let adb_version_row = row![adb_version_text].align_y(Alignment::Center).width(550);
 
         #[cfg(feature = "self-update")]
+        let self_update_row = crate::gui::CAN_SELF_UPDATE.then_some(self_update_row);
+        #[cfg(feature = "self-update")]
         let update_column = column![uad_list_row, self_update_row, adb_version_row];
         #[cfg(not(feature = "self-update"))]
         let update_column = column![uad_list_row, adb_version_row];
