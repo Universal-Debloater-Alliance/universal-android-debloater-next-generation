@@ -175,7 +175,7 @@ pub fn restore_backup(
                             .selected_user
                             .ok_or("field should be Some type")?,
                         selected_device,
-                    );
+                    )?;
                     if !p_commands.is_empty() {
                         commands.push(BackupPackage {
                             i_user,
