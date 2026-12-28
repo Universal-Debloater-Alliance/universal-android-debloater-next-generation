@@ -165,11 +165,7 @@ fn download_verified_asset(
         .call()
         .map_err(|e| e.to_string())?;
     let mut reader = response.body_mut().as_reader();
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(destination)
-        .map_err(|e| e.to_string())?;
+    let mut file = fs::File::create_new(destination).map_err(|e| e.to_string())?;
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 8192];
     loop {
@@ -187,30 +183,233 @@ fn download_verified_asset(
     Ok(())
 }
 
-/// Downloads the latest release file that matches `bin_name`, renames the current
-/// executable to a temp path, renames the new version as the original file name,
-/// then returns both the original file name (new version) and temp path (old version)
+/// Keep the executable locked until relaunch or rollback finishes.
+#[cfg(feature = "self-update")]
+#[derive(Debug)]
+pub struct PendingUpdate {
+    executable: PathBuf,
+    staging: StagingDir,
+}
+
+#[cfg(feature = "self-update")]
+impl PendingUpdate {
+    fn lock(current: &Path) -> Result<Self, String> {
+        // On Linux current_exe() can follow the old executable into its backup
+        // while another instance is installing an update.
+        if current
+            .extension()
+            .is_some_and(|ext| ext == "uad-ng-backup")
+        {
+            return Err("Cannot update a backup executable".into());
+        }
+        // After cleanup, an older instance can still see the deleted backup path.
+        if !current
+            .try_exists()
+            .map_err(|e| format!("Cannot inspect {}: {e}", current.display()))?
+        {
+            return Err("Executable moved or replaced. Restart UAD-ng before updating.".into());
+        }
+        let mut name = std::ffi::OsString::from(".");
+        name.push(current.file_name().ok_or("Executable has no file name")?);
+        let base = current.with_file_name(name);
+        // The executable itself changes during replacement. Keep a stable lock
+        // file so competing processes always lock the same file, even after exit.
+        let lock_path = base.with_added_extension("uad-ng-lock");
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .or_else(|e| {
+                // A previous update may have created the lock under another account.
+                if e.kind() == io::ErrorKind::PermissionDenied {
+                    fs::File::open(&lock_path).map_err(|_| e)
+                } else {
+                    Err(e)
+                }
+            })
+            .map_err(|e| format!("Cannot open update lock {}: {e}", lock_path.display()))?;
+        lock.try_lock().map_err(|error| match error {
+            fs::TryLockError::WouldBlock => "An update is already in progress".to_owned(),
+            fs::TryLockError::Error(e) => format!("Cannot lock executable for update: {e}"),
+        })?;
+        let base = base.with_added_extension("uad-ng-update");
+        // One retry budget for the whole preparation, including any deferred
+        // Windows cleanup. Drop must never wait for a virus scanner.
+        let path = retry_permission_denied(|| StagingDir::prepare(&base)).map_err(|e| {
+            unlock(&lock);
+            format!("Cannot prepare update directory {}: {e}", base.display())
+        })?;
+        Ok(Self {
+            executable: current.to_owned(),
+            staging: StagingDir { path, lock },
+        })
+    }
+
+    fn backup(&self) -> PathBuf {
+        self.staging.path.join(StagingDir::BACKUP)
+    }
+
+    fn replace_executable(&self, downloaded: &Path) -> Result<(), String> {
+        // The staging directory was created exclusively for this install.
+        rename(&self.executable, self.backup())?;
+        rename(downloaded, &self.executable).map_err(|e| self.rollback(e))
+    }
+
+    fn rollback(&self, error: String) -> String {
+        let backup = self.backup();
+        match rename(&backup, &self.executable) {
+            Ok(()) => error,
+            Err(e) => format!(
+                "{error}; could not restore executable: {e}. Original saved at {}",
+                backup.display()
+            ),
+        }
+    }
+
+    /// Hold the update lock until the replacement starts or rollback finishes.
+    pub fn relaunch(self) -> Result<(), String> {
+        self.relaunch_with(cfg!(windows), |executable| {
+            std::process::Command::new(executable)
+                .args(std::env::args_os().skip(1))
+                .spawn()
+                .map(|_| ())
+        })
+    }
+
+    fn relaunch_with(
+        self,
+        defer_cleanup: bool,
+        launch: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> Result<(), String> {
+        launch(&self.executable).map_err(|e| self.rollback(e.to_string()))?;
+
+        // Windows keeps the running image open. Defer its removal, or retry
+        // on the next update if immediate cleanup failed elsewhere.
+        let backup = self.backup();
+        if (defer_cleanup || retry_permission_denied(|| fs::remove_file(&backup)).is_err())
+            && let Err(e) = self.staging.mark_complete()
+        {
+            log::warn!("Could not retire backup {}: {e}", backup.display());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "self-update")]
+fn unlock(lock: &fs::File) {
+    // A concurrently spawned child can briefly inherit the file descriptor.
+    // Closing our copy alone would leave the lock held until exec.
+    if let Err(e) = lock.unlock() {
+        log::warn!("Cannot release update lock: {e}");
+    }
+}
+
+#[cfg(feature = "self-update")]
+#[derive(Debug)]
+struct StagingDir {
+    path: PathBuf,
+    lock: fs::File,
+}
+
+#[cfg(feature = "self-update")]
+impl StagingDir {
+    const MARKER: &str = ".uad-ng-staging";
+    const COMPLETE: &str = ".uad-ng-complete";
+    const BACKUP: &str = "original.uad-ng-backup";
+
+    fn mark_complete(&self) -> Result<(), String> {
+        rename(self.path.join(Self::MARKER), self.path.join(Self::COMPLETE))
+    }
+
+    fn prepare(base: &Path) -> io::Result<PathBuf> {
+        let mut path = base.to_owned();
+        let mut slot = 1;
+        // An interrupted relaunch can leave the only working copy here.
+        // Keep it in place and use another directory under the same lock.
+        while let Some(backup) = Self::cleanup(&path, true)? {
+            log::warn!("Keeping unrecovered original at {}", backup.display());
+            path = base.with_added_extension(slot.to_string());
+            slot += 1;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new().mode(0o700).create(&path)?;
+        }
+        #[cfg(not(unix))]
+        fs::create_dir(&path)?;
+        fs::File::create_new(path.join(Self::MARKER))?;
+        Ok(path)
+    }
+
+    fn remove_if_present(path: &Path) -> io::Result<()> {
+        match fs::remove_file(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
+    }
+
+    fn file_type(path: &Path) -> io::Result<Option<fs::FileType>> {
+        match path.symlink_metadata() {
+            Ok(metadata) => Ok(Some(metadata.file_type())),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn cleanup(path: &Path, reclaim_completed: bool) -> io::Result<Option<PathBuf>> {
+        if !Self::file_type(path)?.is_some_and(|ty| ty.is_dir()) {
+            return Ok(None);
+        }
+        let complete = path.join(Self::COMPLETE);
+        let backup = path.join(Self::BACKUP);
+        let marker = if Self::file_type(&complete)?.is_some_and(|ty| ty.is_file()) {
+            if !reclaim_completed {
+                return Ok(None);
+            }
+            Self::remove_if_present(&backup)?;
+            complete
+        } else {
+            path.join(Self::MARKER)
+        };
+        if Self::file_type(&marker)?.is_some_and(|ty| ty.is_file()) {
+            // Keep the marker until both files are gone so cleanup can be retried.
+            for name in ["download", "executable"] {
+                Self::remove_if_present(&path.join(name))?;
+            }
+            if Self::file_type(&backup)?.is_some() {
+                return Ok(Some(backup));
+            }
+            fs::remove_file(marker)?;
+        }
+        fs::remove_dir(path)?;
+        Ok(None)
+    }
+}
+
+#[cfg(feature = "self-update")]
+impl Drop for StagingDir {
+    fn drop(&mut self) {
+        if let Err(e) = Self::cleanup(&self.path, false) {
+            log::warn!("Cannot clean update directory {}: {e}", self.path.display());
+        }
+        unlock(&self.lock);
+    }
+}
+
+/// Download and install the release, keeping the original available for rollback.
 #[cfg(feature = "self-update")]
 #[allow(clippy::unused_async, reason = "Called by an Iced task")]
 pub async fn download_update_to_temp_file(
     bin_name: &str,
     release: Release,
-) -> Result<(PathBuf, PathBuf), ()> {
-    let current_bin_path = std::env::current_exe().map_err(|_| ())?;
+) -> Result<PendingUpdate, ()> {
+    let current_bin_path =
+        std::env::current_exe().map_err(|e| error!("Cannot locate the {NAME} executable: {e}"))?;
     install_update(&current_bin_path, bin_name, &release, &update_agent())
-        .map(|backup| (current_bin_path, backup))
         .map_err(|e| error!("Couldn't update {NAME}: {e}"))
-}
-
-/// Keep downloads private and on the same filesystem as the executable.
-#[cfg(feature = "self-update")]
-fn staging_dir(directory: &Path) -> io::Result<tempfile::TempDir> {
-    let mut builder = tempfile::Builder::new();
-    builder.prefix(".uad-ng-update-");
-    // The default directory permissions depend on the umask.
-    #[cfg(unix)]
-    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
-    builder.tempdir_in(directory)
 }
 
 #[cfg(feature = "self-update")]
@@ -219,11 +418,9 @@ fn install_update(
     bin_name: &str,
     release: &Release,
     agent: &ureq::Agent,
-) -> Result<PathBuf, String> {
-    let directory = current
-        .parent()
-        .ok_or("Executable has no parent directory")?;
-    let staging = staging_dir(directory).map_err(|e| e.to_string())?;
+) -> Result<PendingUpdate, String> {
+    let update = PendingUpdate::lock(current)?;
+    let staging = &update.staging;
     let asset_name = if cfg!(target_os = "windows") {
         bin_name.to_string()
     } else {
@@ -234,7 +431,7 @@ fn install_update(
         .iter()
         .find(|a| a.name == asset_name)
         .ok_or_else(|| format!("Release has no asset {asset_name}"))?;
-    let downloaded = staging.path().join("download");
+    let downloaded = staging.path.join("download");
     download_verified_asset(agent, release, asset, &downloaded)?;
 
     #[cfg(target_os = "windows")]
@@ -242,7 +439,7 @@ fn install_update(
     #[cfg(not(target_os = "windows"))]
     let executable = {
         use std::os::unix::fs::PermissionsExt;
-        let executable = staging.path().join("executable");
+        let executable = staging.path.join("executable");
         extract_binary_from_tar(&downloaded, &executable, bin_name).map_err(|e| e.to_string())?;
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))
             .map_err(|e| e.to_string())?;
@@ -251,25 +448,8 @@ fn install_update(
     if fs::metadata(&executable).map_err(|e| e.to_string())?.len() == 0 {
         return Err("Downloaded executable is empty".to_string());
     }
-    replace_executable(current, &executable)
-}
-
-#[cfg(feature = "self-update")]
-fn replace_executable(current: &Path, downloaded: &Path) -> Result<PathBuf, String> {
-    // Windows cannot delete the executable of a running process. With a fixed
-    // name, the next update replaces the backup instead of leaving another one.
-    let backup = current.with_file_name(".uad-ng-backup");
-    rename(current, &backup)?;
-    if let Err(error) = rename(downloaded, current) {
-        if let Err(restore_error) = rename(&backup, current) {
-            return Err(format!(
-                "{error}; could not restore executable: {restore_error}. Original saved at {}",
-                backup.display()
-            ));
-        }
-        return Err(error);
-    }
-    Ok(backup)
+    update.replace_executable(&executable)?;
+    Ok(update)
 }
 
 #[cfg(not(feature = "self-update"))]
@@ -284,13 +464,7 @@ pub fn get_latest_release() -> Result<Option<Release>, ()> {
     if let Ok(mut res) = update_agent().get("https://api.github.com/repos/Universal-Debloater-Alliance/universal-android-debloater-next-generation/releases/latest")
         .config().timeout_global(Some(Duration::from_secs(30))).build()
         .call() {
-        let release: Release = serde_json::from_value(
-            res.body_mut().read_json::<serde_json::Value>()
-                .map_err(|_| ())?
-                .clone(),
-        )
-        .map_err(|_| ())?;
-
+        let release: Release = res.body_mut().read_json().map_err(|_| ())?;
         if is_newer_release(&release.tag_name, env!("CARGO_PKG_VERSION")) {
             Ok(Some(release))
         } else {
@@ -310,10 +484,12 @@ fn extract_binary_from_tar(
     temp_file: &Path,
     bin_name: &str,
 ) -> io::Result<()> {
-    use flate2::read::GzDecoder;
+    use flate2::read::MultiGzDecoder;
     use std::fs::File;
     use tar::Archive;
-    let mut archive = Archive::new(GzDecoder::new(File::open(archive_path)?));
+    let mut archive = Archive::new(MultiGzDecoder::new(File::open(archive_path)?));
+    // A concatenated tar can contain another executable after the end blocks.
+    archive.set_ignore_zeros(true);
 
     let mut found = false;
 
@@ -327,10 +503,7 @@ fn extract_binary_from_tar(
                     "Invalid executable entry",
                 ));
             }
-            let mut output = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(temp_file)?;
+            let mut output = File::create_new(temp_file)?;
             io::copy(&mut file, &mut output)?;
             found = true;
         }
@@ -375,59 +548,23 @@ pub const BIN_NAME: &str = {
     }
 };
 
-/// Rename a file or directory to a new name, retrying if the operation fails because of permissions
-///
-/// Will retry for ~30 seconds with longer and longer delays between each, to allow for virus scan
-/// and other automated operations to complete.
+/// Retry permission errors for ~30 seconds to allow virus scanners to release files.
 #[cfg(feature = "self-update")]
-pub fn rename<F, T>(from: F, to: T) -> Result<(), String>
-where
-    F: AsRef<Path>,
-    T: AsRef<Path>,
-{
+fn retry_permission_denied<T>(mut operation: impl FnMut() -> io::Result<T>) -> Result<T, String> {
     // 21 Fibonacci steps starting at 1 ms is ~28 seconds total
     // See https://github.com/rust-lang/rustup/pull/1873 where this was used by Rustup to work around
     // virus scanning file locks
-    let from = from.as_ref();
-    let to = to.as_ref();
-
-    retry(Fibonacci::from_millis(1).take(21), || {
-        match fs::rename(from, to) {
-            Ok(()) => OperationResult::Ok(()),
-            Err(e) => match e.kind() {
-                io::ErrorKind::PermissionDenied => OperationResult::Retry(e),
-                _ => OperationResult::Err(e),
-            },
-        }
+    retry(Fibonacci::from_millis(1).take(21), || match operation() {
+        Ok(value) => OperationResult::Ok(value),
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => OperationResult::Retry(e),
+        Err(e) => OperationResult::Err(e),
     })
     .map_err(|e| e.to_string())
 }
 
-/// Remove a file, retrying if the operation fails because of permissions
-///
-/// Will retry for ~30 seconds with longer and longer delays between each, to allow for virus scan
-/// and other automated operations to complete.
 #[cfg(feature = "self-update")]
-pub fn remove_file<P>(path: P) -> Result<(), String>
-where
-    P: AsRef<Path>,
-{
-    // 21 Fibonacci steps starting at 1 ms is ~28 seconds total
-    // See https://github.com/rust-lang/rustup/pull/1873 where this was used by Rustup to work around
-    // virus scanning file locks
-    let path = path.as_ref();
-
-    retry(
-        Fibonacci::from_millis(1).take(21),
-        || match fs::remove_file(path) {
-            Ok(()) => OperationResult::Ok(()),
-            Err(e) => match e.kind() {
-                io::ErrorKind::PermissionDenied => OperationResult::Retry(e),
-                _ => OperationResult::Err(e),
-            },
-        },
-    )
-    .map_err(|e| e.to_string())
+fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> Result<(), String> {
+    retry_permission_denied(|| fs::rename(&from, &to))
 }
 
 #[cfg(test)]
@@ -468,30 +605,203 @@ mod tests {
 #[cfg(all(test, feature = "self-update"))]
 mod download_tests {
     use super::*;
-    use std::net::TcpListener;
+    use std::net::{TcpListener, TcpStream};
     use std::thread;
+    use std::time::Instant;
 
     const BIN: &str = "uad-ng-test.exe";
+    const ASSET: &str = if cfg!(target_os = "windows") {
+        BIN
+    } else {
+        "uad-ng-test.exe.tar.gz"
+    };
     const ABC_HASH: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+    #[test]
+    fn only_permission_denied_is_retried() {
+        let mut attempts = 0;
+        let recovered = retry_permission_denied(|| {
+            attempts += 1;
+            if attempts <= 2 {
+                Err(io::ErrorKind::PermissionDenied.into())
+            } else {
+                Ok(attempts)
+            }
+        });
+        assert_eq!(recovered.unwrap(), 3);
+
+        attempts = 0;
+        let missing = retry_permission_denied(|| {
+            attempts += 1;
+            if attempts == 1 {
+                Err(io::ErrorKind::NotFound.into())
+            } else {
+                Ok(())
+            }
+        });
+        assert!(missing.is_err());
+        assert_eq!(attempts, 1);
+    }
+
+    #[test]
+    fn staging_propagates_metadata_errors_other_than_not_found() {
+        // An embedded NUL fails even for privileged test runners.
+        let invalid = Path::new("staging\0");
+        let error = StagingDir::cleanup(invalid, true).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    }
 
     #[cfg(unix)]
     #[test]
     fn staging_directory_is_private() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let staging = staging_dir(dir.path()).unwrap();
-        let mode = fs::metadata(staging.path()).unwrap().permissions().mode();
+        let (_dir, current) = original_executable();
+        let update = PendingUpdate::lock(&current).unwrap();
+        let mode = fs::metadata(&update.staging.path)
+            .unwrap()
+            .permissions()
+            .mode();
         assert_eq!(mode & 0o777, 0o700);
     }
 
+    #[test]
+    fn retry_cleans_only_its_own_interrupted_download() {
+        let (dir, current) = original_executable();
+        let other = dir.path().join("other.exe");
+        fs::write(&other, b"other").unwrap();
+        let active = PendingUpdate::lock(&other).unwrap();
+        let active_download = active.staging.path.join("download");
+        fs::write(&active_download, b"running").unwrap();
+
+        let stale = dir.path().join(format!(".{BIN}.uad-ng-update"));
+        StagingDir::prepare(&stale).unwrap();
+        fs::write(stale.join("download"), b"partial").unwrap();
+        fs::write(stale.join("executable"), b"partial").unwrap();
+
+        let retry = PendingUpdate::lock(&current).unwrap();
+        assert_eq!(retry.staging.path, stale);
+        assert!(!stale.join("download").exists());
+        assert!(!stale.join("executable").exists());
+        assert_eq!(fs::read(active_download).unwrap(), b"running");
+        drop(retry);
+        assert!(!stale.exists());
+    }
+
+    #[test]
+    fn dropping_an_installed_update_preserves_the_original_across_retries() {
+        let (_dir, current) = original_executable();
+        let mut saved = Vec::new();
+        for replacement in [b"first".as_slice(), b"second"] {
+            let update = PendingUpdate::lock(&current).unwrap();
+            saved.push((update.backup(), fs::read(&current).unwrap()));
+            let download = update.staging.path.join("download");
+            fs::write(&download, replacement).unwrap();
+            update.replace_executable(&download).unwrap();
+            // The GUI exits before handling the relaunch message.
+            drop(update);
+        }
+        let next = PendingUpdate::lock(&current).unwrap();
+        assert_eq!(fs::read(&current).unwrap(), b"second");
+        for (backup, contents) in saved {
+            assert_ne!(backup, next.backup());
+            assert_eq!(fs::read(backup).unwrap(), contents);
+        }
+    }
+
+    #[test]
+    fn failed_cleanup_keeps_the_marker_for_retry() {
+        let (_dir, current) = original_executable();
+        let update = PendingUpdate::lock(&current).unwrap();
+        let path = update.staging.path.clone();
+        // A directory makes remove_file fail even on privileged test runners.
+        fs::create_dir(path.join("download")).unwrap();
+        fs::write(path.join("executable"), b"partial").unwrap();
+        drop(update);
+        assert!(path.join(StagingDir::MARKER).is_file());
+
+        fs::remove_dir(path.join("download")).unwrap();
+        let retry = PendingUpdate::lock(&current).unwrap();
+        assert!(!retry.staging.path.join("executable").exists());
+    }
+
+    #[test]
+    fn staging_leaves_unmarked_directories_alone() {
+        let (dir, current) = original_executable();
+        let path = dir.path().join(format!(".{BIN}.uad-ng-update"));
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("download"), b"unrelated").unwrap();
+        let error = PendingUpdate::lock(&current).unwrap_err();
+        assert!(error.contains(&path.display().to_string()));
+        assert_eq!(fs::read(path.join("download")).unwrap(), b"unrelated");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn staging_does_not_follow_directory_or_marker_symlinks() {
+        use std::os::unix::fs::symlink;
+        let (dir, current) = original_executable();
+        let path = dir.path().join(format!(".{BIN}.uad-ng-update"));
+        let target = dir.path().join("other");
+        StagingDir::prepare(&target).unwrap();
+        fs::write(target.join("download"), b"other").unwrap();
+        symlink(&target, &path).unwrap();
+        assert!(PendingUpdate::lock(&current).is_err());
+        assert_eq!(fs::read(target.join("download")).unwrap(), b"other");
+
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        for (marker, file) in [
+            (StagingDir::MARKER, "download"),
+            (StagingDir::COMPLETE, StagingDir::BACKUP),
+        ] {
+            symlink(target.join(StagingDir::MARKER), path.join(marker)).unwrap();
+            fs::write(path.join(file), b"unrelated").unwrap();
+            assert!(PendingUpdate::lock(&current).is_err());
+            assert_eq!(fs::read(path.join(file)).unwrap(), b"unrelated");
+            fs::remove_file(path.join(marker)).unwrap();
+        }
+    }
+
     fn response(body: &[u8]) -> Vec<u8> {
-        let mut response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            body.len()
-        )
-        .into_bytes();
+        response_with_length(body, body.len())
+    }
+
+    fn response_with_length(body: &[u8], length: usize) -> Vec<u8> {
+        let mut response =
+            format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n")
+                .into_bytes();
         response.extend(body);
         response
+    }
+
+    fn accept_request(listener: &TcpListener, timeout: Duration) -> io::Result<TcpStream> {
+        listener.set_nonblocking(true)?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            match listener.accept() {
+                Ok((socket, _)) => {
+                    // Some platforms inherit nonblocking mode from the listener.
+                    socket.set_nonblocking(false)?;
+                    return Ok(socket);
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    if Instant::now() >= deadline {
+                        return Err(io::ErrorKind::TimedOut.into());
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    #[test]
+    fn missing_asset_request_times_out() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let _client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        accept_request(&listener, Duration::from_secs(5)).unwrap();
+        let error = accept_request(&listener, Duration::from_millis(20)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
     }
 
     fn serve(responses: Vec<Vec<u8>>, stall: bool) -> (Release, thread::JoinHandle<()>) {
@@ -499,7 +809,8 @@ mod download_tests {
         let address = listener.local_addr().unwrap();
         let server = thread::spawn(move || {
             for response in responses {
-                let (mut socket, _) = listener.accept().unwrap();
+                let mut socket = accept_request(&listener, Duration::from_secs(5))
+                    .expect("missing update request");
                 socket
                     .set_read_timeout(Some(Duration::from_secs(5)))
                     .unwrap();
@@ -509,17 +820,18 @@ mod download_tests {
                     socket.read_exact(&mut byte).unwrap();
                     request.push(byte[0]);
                 }
-                socket.write_all(&response).unwrap();
                 if stall && request.starts_with(b"GET /asset ") {
-                    thread::sleep(Duration::from_millis(200));
+                    // Delay the last byte of an otherwise valid download. Without
+                    // the read timeout the update would succeed.
+                    let (last, rest) = response.split_last().unwrap();
+                    socket.write_all(rest).unwrap();
+                    thread::sleep(Duration::from_millis(300));
+                    let _ = socket.write_all(&[*last]);
+                } else {
+                    socket.write_all(&response).unwrap();
                 }
             }
         });
-        let name = if cfg!(target_os = "windows") {
-            BIN.to_string()
-        } else {
-            format!("{BIN}.tar.gz")
-        };
         let suffix = if cfg!(target_os = "windows") {
             "-checksum.txt"
         } else {
@@ -530,11 +842,11 @@ mod download_tests {
                 tag_name: "v2.0.0".into(),
                 assets: vec![
                     ReleaseAsset {
-                        name: name.clone(),
+                        name: ASSET.to_owned(),
                         download_url: format!("http://{address}/asset"),
                     },
                     ReleaseAsset {
-                        name: format!("{name}{suffix}"),
+                        name: format!("{ASSET}{suffix}"),
                         download_url: format!("http://{address}/checksum"),
                     },
                 ],
@@ -549,12 +861,7 @@ mod download_tests {
         for byte in Sha256::digest(body) {
             write!(hash, "{byte:02x}").unwrap();
         }
-        let name = if cfg!(target_os = "windows") {
-            BIN.to_string()
-        } else {
-            format!("{BIN}.tar.gz")
-        };
-        format!("{hash}  {name}\n").into_bytes()
+        format!("{hash}  {ASSET}\n").into_bytes()
     }
 
     fn test_agent() -> ureq::Agent {
@@ -563,6 +870,20 @@ mod download_tests {
             .timeout_global(Some(Duration::from_secs(5)))
             .build()
             .into()
+    }
+
+    fn original_executable() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let current = dir.path().join(BIN);
+        fs::write(&current, b"original").unwrap();
+        (dir, current)
+    }
+
+    fn assert_original_intact(current: &Path) {
+        assert_eq!(fs::read(current).unwrap(), b"original");
+        // Only the executable and its reusable lock file should remain.
+        assert_eq!(fs::read_dir(current.parent().unwrap()).unwrap().count(), 2);
+        PendingUpdate::lock(current).unwrap();
     }
 
     #[test]
@@ -589,61 +910,64 @@ mod download_tests {
         }
     }
 
+    fn rejected_download(digest: &[u8], asset: Vec<u8>) -> String {
+        let (_dir, current) = original_executable();
+        let (release, server) = serve(vec![response(digest), asset], false);
+        let error = install_update(&current, BIN, &release, &test_agent()).unwrap_err();
+        server.join().unwrap();
+        assert_original_intact(&current);
+        error
+    }
+
     #[test]
-    fn failed_downloads_leave_the_executable_unchanged() {
-        let cases = [
-            (response(b"wrong"), checksum(b"abc"), false),
-            (
-                b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\nabc".to_vec(),
-                checksum(b"abc"),
-                false,
-            ),
-            (
-                b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n".to_vec(),
-                checksum(b"abc"),
-                true,
-            ),
-            (
-                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec(),
-                checksum(b"abc"),
-                false,
-            ),
-            (response(b""), checksum(b""), false),
-        ];
-        for (asset, digest, stall) in cases {
-            let dir = tempfile::tempdir().unwrap();
-            let current = dir.path().join(BIN);
-            fs::write(&current, b"original").unwrap();
-            let (release, server) = serve(vec![response(&digest), asset], stall);
-            let agent = if stall {
-                ureq::Agent::config_builder()
-                    .proxy(None)
-                    .timeout_per_read(Some(Duration::from_millis(100)))
-                    .timeout_global(Some(Duration::from_secs(5)))
-                    .build()
-                    .into()
-            } else {
-                test_agent()
-            };
-            assert!(install_update(&current, BIN, &release, &agent).is_err());
-            server.join().unwrap();
-            assert_eq!(fs::read(&current).unwrap(), b"original");
-            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
-        }
+    fn wrong_checksum_rejects_a_valid_release() {
+        let error = rejected_download(&checksum(b"different"), response(&release_asset()));
+        assert_eq!(error, format!("Checksum mismatch for {ASSET}"));
+    }
+
+    #[test]
+    fn stalled_asset_hits_the_read_timeout() {
+        assert!(update_agent().config().timeout_per_read().is_some());
+        let (_dir, current) = original_executable();
+        let asset = release_asset();
+        let (release, server) = serve(vec![response(&checksum(&asset)), response(&asset)], true);
+        let agent = ureq::Agent::config_builder()
+            .proxy(None)
+            .timeout_per_read(Some(Duration::from_millis(100)))
+            .timeout_global(Some(Duration::from_secs(5)))
+            .build()
+            .into();
+        let error = install_update(&current, BIN, &release, &agent).unwrap_err();
+        server.join().unwrap();
+        assert_eq!(
+            error,
+            ureq::Error::Timeout(ureq::Timeout::PerRead).to_string()
+        );
+        assert_original_intact(&current);
+    }
+
+    #[test]
+    fn truncated_download_is_rejected_even_with_a_valid_checksum() {
+        let asset = release_asset();
+        let truncated = response_with_length(&asset, asset.len() + 1);
+        rejected_download(&checksum(&asset), truncated);
+    }
+
+    #[test]
+    fn missing_asset_leaves_the_executable_unchanged() {
+        let missing = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
+        rejected_download(&checksum(b"abc"), missing.to_vec());
     }
 
     #[test]
     fn missing_or_malformed_checksums_cannot_replace_the_executable() {
-        let dir = tempfile::tempdir().unwrap();
-        let current = dir.path().join(BIN);
-        fs::write(&current, b"original").unwrap();
+        let (_dir, current) = original_executable();
         let (mut release, server) = serve(vec![response(b"invalid")], false);
         assert!(install_update(&current, BIN, &release, &test_agent()).is_err());
         server.join().unwrap();
         release.assets.pop();
         assert!(install_update(&current, BIN, &release, &test_agent()).is_err());
-        assert_eq!(fs::read(&current).unwrap(), b"original");
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        assert_original_intact(&current);
     }
 
     #[test]
@@ -656,12 +980,82 @@ mod download_tests {
 
     #[test]
     fn failed_installation_restores_the_original() {
+        let (dir, current) = original_executable();
+        let update = PendingUpdate::lock(&current).unwrap();
+        assert!(
+            update
+                .replace_executable(&dir.path().join("missing"))
+                .is_err()
+        );
+        drop(update);
+        assert_original_intact(&current);
+    }
+
+    #[test]
+    fn missing_executable_leaves_no_update_lock() {
         let dir = tempfile::tempdir().unwrap();
-        let current = dir.path().join(BIN);
-        fs::write(&current, b"original").unwrap();
-        assert!(replace_executable(&current, &dir.path().join("missing")).is_err());
-        assert_eq!(fs::read(&current).unwrap(), b"original");
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        let stale = dir.path().join(".uad.uad-ng-backup (deleted)");
+        assert!(PendingUpdate::lock(&stale).is_err());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unwritable_directory_reports_the_original_lock_error() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (dir, current) = original_executable();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+        let create = fs::File::create_new(dir.path().join("probe"));
+        let result = PendingUpdate::lock(&current);
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        // Privileged test runners may still be able to create files.
+        if let Err(error) = create {
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+            assert!(result.unwrap_err().ends_with(&error.to_string()));
+        }
+    }
+
+    #[test]
+    fn read_only_update_lock_still_excludes_other_instances() {
+        let (dir, current) = original_executable();
+        let lock = dir.path().join(format!(".{BIN}.uad-ng-lock"));
+        fs::write(&lock, b"").unwrap();
+        let original = fs::metadata(&lock).unwrap().permissions();
+        let mut readonly = original.clone();
+        readonly.set_readonly(true);
+        fs::set_permissions(&lock, readonly).unwrap();
+
+        let update = PendingUpdate::lock(&current).unwrap();
+        assert_eq!(
+            PendingUpdate::lock(&current).unwrap_err(),
+            "An update is already in progress"
+        );
+        drop(update);
+        PendingUpdate::lock(&current).unwrap();
+        fs::set_permissions(lock, original).unwrap();
+    }
+
+    #[test]
+    fn updates_in_the_same_directory_roll_back_independently() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("uad.stable");
+        let second = dir.path().join("uad.test");
+        let download = dir.path().join("download");
+        fs::write(&first, b"stable").unwrap();
+        fs::write(&second, b"test").unwrap();
+        let a = PendingUpdate::lock(&first).unwrap();
+        fs::write(&download, b"new stable").unwrap();
+        a.replace_executable(&download).unwrap();
+        let b = PendingUpdate::lock(&second).unwrap();
+        fs::write(&download, b"new test").unwrap();
+        b.replace_executable(&download).unwrap();
+
+        assert!(PendingUpdate::lock(&a.backup()).is_err());
+        rename(a.backup(), &a.executable).unwrap();
+        rename(b.backup(), &b.executable).unwrap();
+        assert_eq!(fs::read(first).unwrap(), b"stable");
+        assert_eq!(fs::read(second).unwrap(), b"test");
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -679,31 +1073,154 @@ mod download_tests {
         archive.into_inner().unwrap().finish().unwrap()
     }
 
-    #[test]
-    fn verified_download_replaces_the_executable_and_retains_a_backup() {
+    fn release_asset() -> Vec<u8> {
+        asset_with_binary(b"new executable")
+    }
+
+    fn asset_with_binary(binary: &[u8]) -> Vec<u8> {
         #[cfg(target_os = "windows")]
-        let asset = b"new executable".to_vec();
+        let asset = binary.to_vec();
         #[cfg(not(target_os = "windows"))]
         let asset = archive(&[
             ("README", tar::EntryType::Regular, b"notes"),
-            (BIN, tar::EntryType::Regular, b"new executable"),
+            (BIN, tar::EntryType::Regular, binary),
         ]);
-        let dir = tempfile::tempdir().unwrap();
-        let current = dir.path().join(BIN);
-        fs::write(&current, b"original").unwrap();
+        asset
+    }
+
+    #[test]
+    fn empty_executable_is_rejected_after_verification() {
+        let asset = asset_with_binary(b"");
+        let error = rejected_download(&checksum(&asset), response(&asset));
+        assert_eq!(error, "Downloaded executable is empty");
+    }
+
+    #[test]
+    fn verified_download_replaces_the_executable_and_retains_a_backup() {
+        let asset = release_asset();
+        let (dir, current) = original_executable();
         let (release, server) = serve(vec![response(&checksum(&asset)), response(&asset)], false);
-        let backup = install_update(&current, BIN, &release, &test_agent()).unwrap();
+        let update = install_update(&current, BIN, &release, &test_agent()).unwrap();
         server.join().unwrap();
         assert_eq!(fs::read(&current).unwrap(), b"new executable");
-        assert_eq!(fs::read(&backup).unwrap(), b"original");
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+        assert!(matches!(
+            install_update(&current, BIN, &release, &test_agent()),
+            Err(error) if error == "An update is already in progress"
+        ));
+        assert_eq!(fs::read(update.backup()).unwrap(), b"original");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&current).unwrap().permissions().mode() & 0o777,
+                0o755
+            );
+        }
 
-        // Windows cannot delete the backup while it runs: the next update replaces it.
+        // Exercise deferred cleanup even on systems that can unlink a running image.
+        let staging = update.staging.path.clone();
+        update
+            .relaunch_with(true, |path| {
+                assert_eq!(path, current);
+                assert!(PendingUpdate::lock(path).is_err());
+                Ok(())
+            })
+            .unwrap();
+        assert!(staging.join(StagingDir::COMPLETE).is_file());
+        assert_eq!(
+            fs::read(staging.join(StagingDir::BACKUP)).unwrap(),
+            b"original"
+        );
         let newer = dir.path().join("newer");
         fs::write(&newer, b"newer executable").unwrap();
-        assert_eq!(replace_executable(&current, &newer).unwrap(), backup);
-        assert_eq!(fs::read(&backup).unwrap(), b"new executable");
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+        let next = PendingUpdate::lock(&current).unwrap();
+        assert_eq!(next.staging.path, staging);
+        assert!(!next.backup().exists());
+        next.replace_executable(&newer).unwrap();
+        assert_eq!(fs::read(next.backup()).unwrap(), b"new executable");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn successful_relaunch_cleans_up_and_unlocks_even_with_a_duplicate_descriptor() {
+        let (_dir, current) = original_executable();
+        let update = PendingUpdate::lock(&current).unwrap();
+        let staging = update.staging.path.clone();
+        let inherited = update.staging.lock.try_clone().unwrap();
+        let download = staging.join("download");
+        fs::write(&download, b"new").unwrap();
+        update.replace_executable(&download).unwrap();
+        update.relaunch_with(false, |_| Ok(())).unwrap();
+        assert!(!staging.exists());
+        assert_eq!(fs::read(&current).unwrap(), b"new");
+        PendingUpdate::lock(&current).unwrap();
+        drop(inherited);
+    }
+
+    #[test]
+    fn unrelated_backup_survives_install_and_failed_relaunch() {
+        let (dir, current) = original_executable();
+        let unrelated = dir.path().join(format!(".{BIN}.uad-ng-backup"));
+        fs::write(&unrelated, b"unrelated").unwrap();
+        let update = PendingUpdate::lock(&current).unwrap();
+        let download = update.staging.path.join("download");
+        fs::write(&download, b"new").unwrap();
+        update.replace_executable(&download).unwrap();
+        assert_eq!(fs::read(&unrelated).unwrap(), b"unrelated");
+        // Unix refuses to launch the non-executable file. On Windows use a
+        // missing file to avoid displaying an invalid application dialog.
+        #[cfg(windows)]
+        fs::remove_file(&current).unwrap();
+        assert!(update.relaunch().is_err());
+        assert_eq!(fs::read(&current).unwrap(), b"original");
+        assert_eq!(fs::read(unrelated).unwrap(), b"unrelated");
+        PendingUpdate::lock(&current).unwrap();
+    }
+
+    #[test]
+    fn retry_cannot_overwrite_original_after_failed_rollback() {
+        let (dir, current) = original_executable();
+        let mut update = PendingUpdate::lock(&current).unwrap();
+        let backup = update.backup();
+        let download = update.staging.path.join("download");
+        fs::write(&download, b"broken").unwrap();
+        update.replace_executable(&download).unwrap();
+        // A nonexistent parent forces both spawn and the rollback rename to fail.
+        update.executable = dir.path().join("missing").join(BIN);
+        let error = update.relaunch().unwrap_err();
+        assert!(error.contains(&backup.display().to_string()));
+        let retry = PendingUpdate::lock(&current).unwrap();
+        let replacement = retry.staging.path.join("download");
+        fs::write(&replacement, b"fixed").unwrap();
+        retry.replace_executable(&replacement).unwrap();
+        assert_eq!(fs::read(retry.backup()).unwrap(), b"broken");
+        assert_eq!(fs::read(backup).unwrap(), b"original");
+        assert_eq!(fs::read(current).unwrap(), b"fixed");
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn duplicate_executable_across_gzip_members_is_rejected() {
+        let compressed = archive(&[
+            (BIN, tar::EntryType::Regular, b"one"),
+            (BIN, tar::EntryType::Regular, b"two"),
+        ]);
+        let mut tar = Vec::new();
+        flate2::read::GzDecoder::new(&compressed[..])
+            .read_to_end(&mut tar)
+            .unwrap();
+        // Split at the second header, after one 512-byte header and one data block.
+        let mut asset = Vec::new();
+        for part in [&tar[..1024], &tar[1024..]] {
+            let mut encoder =
+                flate2::write::GzEncoder::new(&mut asset, flate2::Compression::fast());
+            encoder.write_all(part).unwrap();
+            encoder.finish().unwrap();
+        }
+        assert_eq!(
+            rejected_download(&checksum(&asset), response(&asset)),
+            "Invalid executable entry"
+        );
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -711,7 +1228,9 @@ mod download_tests {
     fn invalid_archives_cannot_replace_the_executable() {
         let valid = archive(&[(BIN, tar::EntryType::Regular, b"new executable")]);
         let cases = [
+            Vec::new(),
             b"not an archive".to_vec(),
+            [valid.as_slice(), valid.as_slice()].concat(),
             archive(&[("other", tar::EntryType::Regular, b"wrong file")]),
             archive(&[(BIN, tar::EntryType::Symlink, b"")]),
             archive(&[
@@ -721,15 +1240,7 @@ mod download_tests {
             valid[..valid.len() - 4].to_vec(),
         ];
         for asset in cases {
-            let dir = tempfile::tempdir().unwrap();
-            let current = dir.path().join(BIN);
-            fs::write(&current, b"original").unwrap();
-            let (release, server) =
-                serve(vec![response(&checksum(&asset)), response(&asset)], false);
-            assert!(install_update(&current, BIN, &release, &test_agent()).is_err());
-            server.join().unwrap();
-            assert_eq!(fs::read(&current).unwrap(), b"original");
-            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+            rejected_download(&checksum(&asset), response(&asset));
         }
     }
 }
