@@ -6,7 +6,7 @@ use fern::{
 };
 use log::Record;
 use std::{fmt::Arguments, fs::OpenOptions};
-use uad_core::CACHE_DIR;
+use uad_core::{CACHE_DIR, config::Config};
 
 use uad_gui::gui::UadGui;
 
@@ -41,9 +41,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         std::env::set_var("WGPU_POWER_PREF", "high");
     }
 
+    uad_core::prepare_storage()?;
     setup_logger()
         .map_err(|error| format!("Cannot open the log in {}. {error}", CACHE_DIR.display()))?;
     log_panics(|message| log::error!(target: PANIC_TARGET, "{message}"));
+    // The GUI loads the settings without a way to report errors, so check them first.
+    Config::try_load_configuration_file()?;
     UadGui::start()?;
     Ok(())
 }

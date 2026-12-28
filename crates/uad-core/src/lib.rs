@@ -29,13 +29,28 @@ pub fn init_portable_storage() -> std::io::Result<()> {
     Ok(())
 }
 
-pub static CONFIG_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
-    PORTABLE_DIR.get().cloned().unwrap_or_else(|| {
-        utils::setup_uad_dir(&dirs::config_dir().expect("Can't detect config dir"))
-    })
-});
-pub static CACHE_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
-    PORTABLE_DIR.get().cloned().unwrap_or_else(|| {
-        utils::setup_uad_dir(&dirs::cache_dir().expect("Can't detect cache dir"))
-    })
-});
+fn data_dir(base: Option<PathBuf>) -> std::io::Result<PathBuf> {
+    if let Some(dir) = PORTABLE_DIR.get() {
+        return Ok(dir.clone());
+    }
+    let base = base.ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "Cannot find the user's data folder.",
+        )
+    })?;
+    utils::setup_uad_dir(&base)
+}
+
+/// Create the data folders at startup, so that failures can be reported.
+/// `CONFIG_DIR` and `CACHE_DIR` panic if they are first used while unavailable.
+pub fn prepare_storage() -> std::io::Result<()> {
+    data_dir(dirs::config_dir())?;
+    data_dir(dirs::cache_dir())?;
+    Ok(())
+}
+
+pub static CONFIG_DIR: LazyLock<PathBuf> =
+    LazyLock::new(|| data_dir(dirs::config_dir()).expect("Can't set up config dir"));
+pub static CACHE_DIR: LazyLock<PathBuf> =
+    LazyLock::new(|| data_dir(dirs::cache_dir()).expect("Can't set up cache dir"));

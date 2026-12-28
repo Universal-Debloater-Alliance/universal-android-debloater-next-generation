@@ -131,14 +131,16 @@ pub fn fetch_packages(
     user_package
 }
 
-#[must_use]
-pub fn setup_uad_dir(dir: &Path) -> PathBuf {
+/// Create the `uad` folder in `dir`. Errors include the path of the folder.
+pub fn setup_uad_dir(dir: &Path) -> std::io::Result<PathBuf> {
     let dir = dir.join("uad");
-    if let Err(e) = fs::create_dir_all(&dir) {
-        error!("Can't create directory: {}", dir.display());
-        panic!("{e}");
-    }
-    dir
+    fs::create_dir_all(&dir).map_err(|error| {
+        std::io::Error::new(
+            error.kind(),
+            format!("Cannot create the folder {}. {error}", dir.display()),
+        )
+    })?;
+    Ok(dir)
 }
 
 /// Open a directory or file with the system's default file manager.
@@ -301,5 +303,15 @@ mod tests {
             generate_backup_name(chrono::Utc.timestamp_millis_opt(0).unwrap()),
             "uninstalled_packages_19700101.csv".to_string()
         );
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used, reason = "a failed unwrap fails the test")]
+    fn blocked_data_folder_returns_an_error_with_its_path() {
+        let base = tempfile::tempdir().unwrap();
+        let blocked = base.path().join("uad");
+        fs::write(&blocked, "").unwrap();
+        let error = setup_uad_dir(base.path()).unwrap_err();
+        assert!(error.to_string().contains(&blocked.display().to_string()));
     }
 }
