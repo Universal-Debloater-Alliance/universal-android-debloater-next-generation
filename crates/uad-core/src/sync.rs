@@ -192,12 +192,6 @@ impl AdbError {
                 "Package is not installed for the current user.",
                 "The package may be installed for a different user profile or work profile.",
             )
-        } else if diagnostic.contains("Shell cannot change component state for null") {
-            // Empty package name error
-            explain(
-                "Invalid package: Empty package name detected.",
-                "Please refresh the package list and try again.",
-            )
         } else if diagnostic.contains("Permission denied")
             || diagnostic.contains("INSTALL_FAILED_PERMISSION_MODEL_DOWNGRADE")
         {
@@ -910,6 +904,15 @@ mod tests {
         );
         let refusal = AdbError::from_action(action, "ERROR: refused".to_owned());
         assert_eq!(refusal.to_string(), format!("{action} -> ERROR: refused"));
+    }
+
+    #[test]
+    fn refused_enable_keeps_the_package_and_android_diagnostic() {
+        let action = "pm enable --user 0 com.example.app";
+        let diagnostic = "Exception occurred while executing 'enable':\n\
+            java.lang.SecurityException: Shell cannot change component state for null to 1";
+        let error = AdbError::from_action(action, diagnostic.to_owned());
+        assert_eq!(error.to_string(), format!("{action} -> {diagnostic}"));
     }
 
     #[test]
