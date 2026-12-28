@@ -522,7 +522,7 @@ impl Settings {
             .style(style::Button::Unavailable);
 
         let disable_mode_checkbox = checkbox(self.device.disable_mode)
-            .label("Clear and disable packages instead of uninstalling them")
+            .label("Disable packages instead of uninstalling them (keeps app data)")
             .on_toggle(Message::DisableMode)
             .size(20)
             .style(disable_checkbox_style);

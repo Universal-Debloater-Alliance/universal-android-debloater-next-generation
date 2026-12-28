@@ -180,7 +180,7 @@ pub fn apply_pkg_state_commands(
         PackageState::Disabled => match package.state {
             PackageState::Uninstalled | PackageState::Enabled => {
                 if supports_disabling(phone) {
-                    vec!["pm disable-user", "am force-stop", PM_CLEAR_PACK]
+                    vec!["pm disable-user", "am force-stop"]
                 } else {
                     vec![]
                 }
@@ -598,7 +598,11 @@ fn execute_first_command(commands: &[String], phone: &Phone) -> Result<(), Strin
         .map_err(|err| err.clone())
 }
 
-/// Attempt fallback action when package state verification fails
+/// Attempt fallback action when package state verification fails.
+///
+/// Only falls back to a *less* destructive action than requested. It never
+/// escalates to an uninstall (which wipes app data) on its own; those cases
+/// are reported as errors so the user can decide.
 pub fn attempt_fallback(
     package: &CorePackage,
     wanted_state: PackageState,
@@ -607,7 +611,7 @@ pub fn attempt_fallback(
     phone: &Phone,
 ) -> Result<String, String> {
     match (wanted_state, actual_state) {
-        // Case 1: Tried to uninstall but package was reinstalled -> disable it
+        // Tried to uninstall but package was reinstalled -> disable it
         (PackageState::Uninstalled, PackageState::Enabled) => {
             let pkg = package_with_state(package, PackageState::Enabled);
             let commands = apply_pkg_state_commands(&pkg, PackageState::Disabled, user, phone);
@@ -616,47 +620,80 @@ pub fn attempt_fallback(
                 .map_err(|e| format!("Failed to disable package: {e}"))
         }
 
-        // Case 2: Tried to disable but package re-enabled itself -> try uninstall
-        (PackageState::Disabled, PackageState::Enabled) => {
-            let pkg = package_with_state(package, PackageState::Enabled);
-            let commands = apply_pkg_state_commands(&pkg, PackageState::Uninstalled, user, phone);
-            execute_first_command(&commands, phone)
-                .map_err(|e| format!("Failed to uninstall: {e}"))?;
+        (PackageState::Disabled, PackageState::Enabled) => Err(
+            "package is still enabled; not uninstalling it automatically. \
+             Uninstall it yourself if you want it gone."
+                .to_string(),
+        ),
 
-            // Verify the package was actually uninstalled
-            match verify_package_state(&package.name, &phone.adb_id, Some(user.id)) {
-                Some(PackageState::Uninstalled) | None => {
-                    Ok("uninstalled package instead of disabling".to_string())
-                }
-                _ => Err("Package still exists after uninstall attempt".to_string()),
-            }
-        }
-
-        // Case 3: Tried to enable but package was disabled -> try uninstall then reinstall
-        (PackageState::Enabled, PackageState::Disabled) => {
-            let pkg = package_with_state(package, PackageState::Disabled);
-            let uninstall_cmds =
-                apply_pkg_state_commands(&pkg, PackageState::Uninstalled, user, phone);
-            execute_first_command(&uninstall_cmds, phone)
-                .map_err(|e| format!("Failed to uninstall for reinstall: {e}"))?;
-
-            // Now try to reinstall/enable
-            let pkg_uninstalled = package_with_state(package, PackageState::Uninstalled);
-            let enable_cmds =
-                apply_pkg_state_commands(&pkg_uninstalled, PackageState::Enabled, user, phone);
-
-            if enable_cmds.is_empty() {
-                return Ok("uninstalled package but couldn't reinstall".to_string());
-            }
-
-            execute_first_command(&enable_cmds, phone)
-                .map(|()| "uninstalled and reinstalled package to enable it".to_string())
-                .map_err(|e| format!("Failed to reinstall package: {e}"))
-        }
+        (PackageState::Enabled, PackageState::Disabled) => Err(
+            "package is disabled; not uninstalling and reinstalling it automatically. \
+             Use Enable to enable it."
+                .to_string(),
+        ),
 
         // Other cases - no fallback available
         _ => Err(format!(
             "No fallback available for wanted state {wanted_state:?} and actual state {actual_state:?}"
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn phone(android_sdk: u8) -> Phone {
+        Phone {
+            model: "test".into(),
+            android_sdk,
+            user_list: vec![User::default()],
+            adb_id: "test-serial".into(),
+        }
+    }
+
+    fn enabled_package() -> CorePackage {
+        CorePackage {
+            name: "com.example.app".into(),
+            description: String::new(),
+            removal: crate::uad_lists::Removal::Recommended,
+            state: PackageState::Enabled,
+            list: crate::uad_lists::UadList::Misc,
+        }
+    }
+
+    #[test]
+    fn disabling_keeps_app_data() {
+        let cmds = apply_pkg_state_commands(
+            &enabled_package(),
+            PackageState::Disabled,
+            User::default(),
+            &phone(34),
+        );
+        assert_eq!(
+            cmds,
+            [
+                "pm disable-user --user 0 com.example.app",
+                "am force-stop --user 0 com.example.app"
+            ]
+        );
+    }
+
+    #[test]
+    fn fallback_never_escalates_to_uninstall() {
+        // Phone serial is fake: these must fail without issuing any adb command.
+        let device = phone(34);
+        let pkg = enabled_package();
+        for (wanted, actual) in [
+            (PackageState::Disabled, PackageState::Enabled),
+            (PackageState::Enabled, PackageState::Disabled),
+        ] {
+            let err = attempt_fallback(&pkg, wanted, actual, User::default(), &device)
+                .expect_err("must not fall back");
+            assert!(
+                err.contains("not uninstalling"),
+                "{wanted:?}/{actual:?}: {err}"
+            );
+        }
     }
 }

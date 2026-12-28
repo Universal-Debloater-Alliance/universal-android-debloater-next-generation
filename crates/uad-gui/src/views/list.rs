@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use uad_core::config::DeviceSettings;
 use uad_core::sync::{AdbError, Phone, User, apply_pkg_state_commands};
 use uad_core::uad_lists::{
-    Opposite, PackageHashMap, PackageState, Removal, UadList, UadListState, load_debloat_lists,
+    Opposite, PackageHashMap, PackageState, Removal, UadList, UadListState,
+    load_embedded_debloat_lists,
 };
 use uad_core::utils::{
     EXPORT_FILE_NAME, NAME, export_selection, fetch_packages, matches_search, open_url,
@@ -34,7 +35,6 @@ pub struct PackageInfo {
 
 #[derive(Default, Debug, Clone)]
 pub enum LoadingState {
-    DownloadingList,
     #[default]
     FindingPhones,
     LoadingPackages,
@@ -64,6 +64,8 @@ pub struct List {
     description: String,
     description_content: text_editor::Content,
     selection_modal: bool,
+    /// `(user_index, pkg_index)` of a row action awaiting confirmation
+    pending_row_action: Option<(usize, usize)>,
     error_modal: Option<String>,
     export_modal: bool,
     current_package_index: usize,
@@ -74,7 +76,7 @@ pub struct List {
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    LoadUadList(bool),
+    LoadUadList,
     LoadPhonePackages((PackageHashMap, UadListState)),
     RestoringDevice(Result<PackageInfo, AdbError>),
     ApplyFilters(Vec<Vec<PackageRow>>),
@@ -87,6 +89,8 @@ pub enum Message {
     RemovalSelected(Removal),
     PackageStateSelected(PackageState),
     ApplyActionOnSelection,
+    ConfirmRowAction,
+    CancelRowAction,
     List(usize, RowMessage),
     VerifyAndFallback(Result<PackageInfo, AdbError>),
     Nothing,
@@ -141,7 +145,7 @@ impl List {
             Message::ModalHide => self.on_modal_hide(),
             Message::ModalValidate => self.on_modal_validate(settings, selected_device),
             Message::RestoringDevice(output) => self.on_restoring_device(output),
-            Message::LoadUadList(remote) => self.on_load_uad_list(remote, selected_device),
+            Message::LoadUadList => self.on_load_uad_list(selected_device),
             Message::LoadPhonePackages(payload) => {
                 self.on_load_phone_packages(payload, selected_device, list_update_state)
             }
@@ -156,6 +160,11 @@ impl List {
             Message::PackageStateSelected(state) => self.on_package_state_selected(state),
             Message::List(i, row_msg) => self.on_list_row(i, &row_msg, settings, selected_device),
             Message::ApplyActionOnSelection => self.on_apply_action_on_selection(),
+            Message::ConfirmRowAction => self.on_confirm_row_action(settings, selected_device),
+            Message::CancelRowAction => {
+                self.pending_row_action = None;
+                Task::none()
+            }
             Message::UserSelected(user) => self.on_user_selected(user),
             Message::VerifyAndFallback(res) => {
                 self.on_verify_and_fallback(res, settings, selected_device)
@@ -206,11 +215,6 @@ impl List {
         selected_device: &Phone,
     ) -> Element<'_, Message, Theme, Renderer> {
         match &self.loading_state {
-            LoadingState::DownloadingList => waiting_view(
-                &format!("Downloading latest {NAME} lists from GitHub. Please wait..."),
-                Some(button("No internet?").on_press(Message::LoadUadList(false))),
-                style::Text::Default,
-            ),
             LoadingState::FindingPhones => {
                 if self.is_adb_satisfied {
                     waiting_view("Finding connected devices...", None, style::Text::Default)
@@ -243,7 +247,7 @@ impl List {
             LoadingState::Ready => self.ready_view(settings, selected_device),
             LoadingState::FailedToUpdate => waiting_view(
                 "Failed to download update",
-                Some(button("Go back").on_press(Message::LoadUadList(false))),
+                Some(button("Go back").on_press(Message::LoadUadList)),
                 style::Text::Danger,
             ),
         }
@@ -464,6 +468,27 @@ impl List {
         .width(Length::Fill)
         .spacing(10)
         .align_x(Alignment::Center);
+
+        if let Some((i_user, i_package)) = self.pending_row_action
+            && let Some(package) = self
+                .phone_packages
+                .get(i_user)
+                .and_then(|pkgs| pkgs.get(i_package))
+        {
+            let plan = action_plan(
+                &self.phone_packages,
+                selected_device,
+                &settings.device,
+                (i_user, i_package),
+                true,
+            );
+            return Modal::new(
+                content.padding(10),
+                row_action_modal(package, &self.phone_packages, &plan, i_package),
+            )
+            .on_blur(Message::CancelRowAction)
+            .into();
+        }
 
         if self.selection_modal {
             return Modal::new(
@@ -790,22 +815,11 @@ impl List {
         }
     }
 
-    fn init_apps_view(remote: bool, phone: &Phone) -> (PackageHashMap, UadListState) {
-        let uad_lists = load_debloat_lists(remote);
-        match uad_lists {
-            Ok(list) => {
-                if phone.adb_id.is_empty() {
-                    warn!("AppsView ready but no phone found");
-                }
-                (list, UadListState::Done)
-            }
-            Err(local_list) => {
-                error!(
-                    "Error loading remote debloat list for the phone. Fallback to embedded (and outdated) list"
-                );
-                (local_list, UadListState::Failed)
-            }
+    fn init_apps_view(phone: &Phone) -> (PackageHashMap, UadListState) {
+        if phone.adb_id.is_empty() {
+            warn!("AppsView ready but no phone found");
         }
+        (load_embedded_debloat_lists(), UadListState::Done)
     }
 
     // === Split handlers to keep update short ===
@@ -848,17 +862,17 @@ impl List {
         Task::none()
     }
 
-    fn on_load_uad_list(&mut self, remote: bool, selected_device: &Phone) -> Task<Message> {
+    fn on_load_uad_list(&mut self, selected_device: &Phone) -> Task<Message> {
         info!("{:-^65}", "-");
         info!(
             "ANDROID_SDK: {} | DEVICE: {}",
             selected_device.android_sdk, selected_device.model
         );
         info!("{:-^65}", "-");
-        self.loading_state = LoadingState::DownloadingList;
+        self.loading_state = LoadingState::LoadingPackages;
         let phone = selected_device.clone();
         Task::perform(
-            async move { Self::init_apps_view(remote, &phone) },
+            async move { Self::init_apps_view(&phone) },
             Message::LoadPhonePackages,
         )
     }
@@ -882,6 +896,8 @@ impl List {
     }
 
     fn on_apply_filters(&mut self, packages: Vec<Vec<PackageRow>>) -> Task<Message> {
+        // Indexes of a pending row action refer to the previous package list.
+        self.pending_row_action = None;
         let i_user = self.selected_user.unwrap_or_default().index;
         self.phone_packages = packages;
         self.filtered_packages = (0..self.phone_packages[i_user].len()).collect();
@@ -996,14 +1012,8 @@ impl List {
                 Task::none()
             }
             RowMessage::ActionPressed => {
-                self.fallback_notifications.clear();
-                self.phone_packages[i_user][i_package].selected = true;
-                Task::batch(build_action_pkg_commands(
-                    &self.phone_packages,
-                    selected_device,
-                    &settings.device,
-                    (i_user, i_package),
-                ))
+                self.pending_row_action = Some((i_user, i_package));
+                Task::none()
             }
             RowMessage::PackagePressed => {
                 self.description = package.clone().description;
@@ -1016,6 +1026,44 @@ impl List {
                 Task::none()
             }
         }
+    }
+
+    /// Drops a row action awaiting confirmation. Used when leaving the list,
+    /// since settings that affect the action (e.g. expert mode) can change elsewhere.
+    pub fn cancel_pending_row_action(&mut self) {
+        self.pending_row_action = None;
+    }
+
+    fn on_confirm_row_action(
+        &mut self,
+        settings: &Settings,
+        selected_device: &Phone,
+    ) -> Task<Message> {
+        let Some((i_user, i_package)) = self.pending_row_action.take() else {
+            return Task::none();
+        };
+        let Some(package) = self
+            .phone_packages
+            .get_mut(i_user)
+            .and_then(|pkgs| pkgs.get_mut(i_package))
+        else {
+            return Task::none();
+        };
+        // Same guard as the row's action button: removing an Unsafe package needs expert mode.
+        if package.removal == Removal::Unsafe
+            && package.state == PackageState::Enabled
+            && !settings.general.expert_mode
+        {
+            return Task::none();
+        }
+        package.selected = true;
+        self.fallback_notifications.clear();
+        Task::batch(build_action_pkg_commands(
+            &self.phone_packages,
+            selected_device,
+            &settings.device,
+            (i_user, i_package),
+        ))
     }
 
     fn on_apply_action_on_selection(&mut self) -> Task<Message> {
@@ -1037,7 +1085,7 @@ impl List {
     )]
     //this functions matches the adb command to two types, when it is a soft issue and when it is a hard issue
     // soft issue: utilizes core::sync::attempt_fallback in the case the state that wanted to be changed wasn't in fact changed
-    // hard issue: does basically nothing in most cases FIXME, besides handling enabling packages.
+    // hard issue: the adb error is shown to the user; nothing is retried automatically.
     // also this really should be refactored, these are gigantic code blocks
     fn on_verify_and_fallback(
         &mut self,
@@ -1143,7 +1191,9 @@ impl List {
                                         Some(format!(
                                             "Package '{pkg_name}' verification failed: {err}"
                                         )),
-                                        current_state, // no change if fallback failed
+                                        // Show the state verified on the device; a refused
+                                        // fallback runs no command.
+                                        actual_state_opt.unwrap_or(current_state),
                                     ),
                                 };
 
@@ -1169,117 +1219,7 @@ impl List {
             // keep in mind most solutions to hard errors like this are going to be hacky
             // and weird.
             Err(AdbError::Generic(err)) => {
-                // this is such a hacky solution
-                if err.contains("Shell cannot change component state") {
-                    // look for the "pm enable --user " to get the command
-                    if let Some(start_index) = err.find("pm enable --user ") {
-                        // slice the string starting from the end of the prefix
-                        let remainder = &err[start_index + "pm enable --user ".len()..];
-                        // split by whitespace to get the arguments: [ID, PACKAGE, ...]
-                        let parts: Vec<&str> = remainder.split_whitespace().collect();
-
-                        if parts.len() >= 2 {
-                            let user_id_str = parts[0];
-                            let pkg_name_str = parts[1];
-
-                            let found_user = selected_device
-                                .user_list
-                                .iter()
-                                .enumerate()
-                                .find(|(_, u)| u.id.to_string() == user_id_str);
-
-                            if let Some((i_user, user_ref)) = found_user {
-                                // find the package index
-                                let found_pkg = self.phone_packages[i_user]
-                                    .iter()
-                                    .enumerate()
-                                    .find(|(_, p)| p.name == pkg_name_str);
-
-                                if let Some((index, _)) = found_pkg {
-                                    let user = *user_ref;
-                                    let device = selected_device.clone();
-                                    let pkg_name = pkg_name_str.to_string();
-
-                                    // fallback task
-                                    return Task::perform(
-                                        async move {
-                                            let temp_pkg = uad_core::sync::CorePackage {
-                                                name: pkg_name.clone(),
-                                                description: String::new(),
-                                                removal: Removal::All,
-                                                state: PackageState::Disabled,
-                                                list: UadList::Unlisted,
-                                            };
-
-                                            // get uninstall command
-                                            let uninstall_cmds =
-                                                uad_core::sync::apply_pkg_state_commands(
-                                                    &temp_pkg,
-                                                    PackageState::Uninstalled,
-                                                    user,
-                                                    &device,
-                                                );
-
-                                            if let Some(cmd) = uninstall_cmds.first() {
-                                                let _ = uad_core::sync::run_adb_shell_action(
-                                                    &device.adb_id,
-                                                    cmd,
-                                                );
-                                            }
-
-                                            // reinstall/enable
-                                            let temp_pkg_uninstalled =
-                                                uad_core::sync::CorePackage {
-                                                    name: pkg_name.clone(),
-                                                    description: String::new(),
-                                                    removal: Removal::All,
-                                                    state: PackageState::Uninstalled,
-                                                    list: UadList::Unlisted,
-                                                };
-
-                                            let enable_cmds =
-                                                uad_core::sync::apply_pkg_state_commands(
-                                                    &temp_pkg_uninstalled,
-                                                    PackageState::Enabled,
-                                                    user,
-                                                    &device,
-                                                );
-
-                                            // lets enable the new package
-                                            if let Some(cmd) = enable_cmds.first() {
-                                                let _ = uad_core::sync::run_adb_shell_action(
-                                                    &device.adb_id,
-                                                    cmd,
-                                                );
-                                            }
-
-                                            //verifies the final state for thread confirmation
-                                            let actual_state =
-                                                uad_core::sync::verify_package_state(
-                                                    &pkg_name,
-                                                    &device.adb_id,
-                                                    Some(user.id),
-                                                )
-                                                .unwrap_or(PackageState::Uninstalled);
-                                            VerifyAndFallbackResult {
-                                                i_user,
-                                                index,
-                                                new_state: actual_state,
-                                                notification: Some(format!(
-                                                    "Attempted recovery for {pkg_name}"
-                                                )),
-                                                error_modal: None,
-                                            }
-                                        },
-                                        Message::VerifyAndFallbackFinished,
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Fallthrough: default error handling if parsing failed or unrelated error
+                // Show the error; never uninstall/reinstall automatically to recover.
                 self.error_modal = Some(err);
                 Task::none()
             }
@@ -1434,6 +1374,91 @@ fn error_view<'a>(
     Modal::new(content, ctn).on_blur(Message::ModalHide)
 }
 
+fn row_action_modal<'a>(
+    package: &PackageRow,
+    packages: &[Vec<PackageRow>],
+    plan: &[(User, PackageState)],
+    i_package: usize,
+) -> Element<'a, Message, Theme, Renderer> {
+    // Users whose package is already in the wanted state get no command.
+    let steps: Vec<(User, &PackageRow, PackageState)> = plan
+        .iter()
+        .filter_map(|&(u, wanted)| {
+            packages
+                .get(u.index)
+                .and_then(|user_pkgs| user_pkgs.get(i_package))
+                .filter(|row_pkg| row_pkg.state != wanted)
+                .map(|row_pkg| (u, row_pkg, wanted))
+        })
+        .collect();
+    let is_destructive =
+        |wanted: PackageState| matches!(wanted, PackageState::Uninstalled | PackageState::Disabled);
+    let destructive = steps.iter().any(|&(_, _, wanted)| is_destructive(wanted));
+    let labels: Vec<&str> = steps
+        .iter()
+        .map(|&(_, row_pkg, wanted)| action_label(row_pkg.state, wanted))
+        .collect();
+    let action = match labels.first() {
+        Some(&first) if labels.iter().all(|&l| l == first) => first,
+        _ => "Apply",
+    };
+    let confirm_style: fn(&Theme, button::Status) -> button::Style = if destructive {
+        style::Button::UninstallPackage
+    } else {
+        style::Button::RestorePackage
+    };
+
+    let title = container(text(format!("{action} package?")).size(24))
+        .width(Length::Fill)
+        .style(style::Container::Frame)
+        .padding([10, 0])
+        .center_x(Length::Fill);
+
+    let step_rows = steps.iter().zip(&labels).fold(
+        column![].spacing(4),
+        |col, (&(user, row_pkg, wanted), &label)| {
+            let label_style: fn(&Theme) -> iced::widget::text::Style = if is_destructive(wanted) {
+                style::Text::Danger
+            } else {
+                style::Text::Ok
+            };
+            col.push(
+                row![
+                    text(user.to_string()).width(80),
+                    text(label).style(label_style).width(90),
+                    text(row_pkg.name.clone()),
+                ]
+                .spacing(10),
+            )
+        },
+    );
+
+    let body = column![
+        text(format!("Removal category: {}", package.removal)).style(style::Text::Commentary),
+        step_rows,
+    ]
+    .spacing(8)
+    .align_x(Alignment::Center);
+
+    let buttons = row![
+        button(text("Cancel")).on_press(Message::CancelRowAction),
+        Space::new().width(Length::Fill),
+        button(text(action))
+            .on_press(Message::ConfirmRowAction)
+            .style(confirm_style),
+    ];
+
+    container(
+        column![title, body, buttons]
+            .spacing(15)
+            .align_x(Alignment::Center),
+    )
+    .width(650)
+    .padding(10)
+    .style(style::Container::Background)
+    .into()
+}
+
 fn waiting_view<'a>(
     displayed_text: &(impl ToString + ?Sized),
     btn: Option<button::Button<'a, Message, Theme, Renderer>>,
@@ -1458,6 +1483,58 @@ fn waiting_view<'a>(
         .into()
 }
 
+/// What [`build_action_pkg_commands`] does for `selection`: each targeted user
+/// with the state its package is set to.
+/// `initiator_selected` lets the confirmation dialog preview a row action
+/// before the initiating row is marked as selected.
+fn action_plan(
+    packages: &[Vec<PackageRow>],
+    device: &Phone,
+    settings: &DeviceSettings,
+    selection: (usize, usize),
+    initiator_selected: bool,
+) -> Vec<(User, PackageState)> {
+    let wanted_state = packages[selection.0][selection.1]
+        .state
+        .opposite(settings.disable_mode);
+    device
+        .user_list
+        .iter()
+        .filter(|&&u| {
+            !u.protected
+                && packages
+                    .get(u.index)
+                    .and_then(|user_pkgs| user_pkgs.get(selection.1))
+                    .is_some_and(|row_pkg| {
+                        // Only apply to users where package is explicitly selected
+                        // OR if multi_user_mode is enabled AND this is the initiating user
+                        row_pkg.selected
+                            || (u.index == selection.0
+                                && (initiator_selected || settings.multi_user_mode))
+                    })
+        })
+        .map(|&u| {
+            let u_state = packages[u.index][selection.1].state;
+            let wanted = if settings.multi_user_mode {
+                wanted_state
+            } else {
+                u_state.opposite(settings.disable_mode)
+            };
+            (u, wanted)
+        })
+        .collect()
+}
+
+const fn action_label(current: PackageState, wanted: PackageState) -> &'static str {
+    match (current, wanted) {
+        (_, PackageState::Uninstalled) => "Uninstall",
+        (_, PackageState::Disabled) => "Disable",
+        (PackageState::Disabled, PackageState::Enabled) => "Enable",
+        (_, PackageState::Enabled) => "Restore",
+        (_, PackageState::All) => "Change",
+    }
+}
+
 fn build_action_pkg_commands(
     packages: &[Vec<PackageRow>],
     device: &Phone,
@@ -1465,28 +1542,11 @@ fn build_action_pkg_commands(
     selection: (usize, usize),
 ) -> Vec<Task<Message>> {
     let pkg = &packages[selection.0][selection.1];
-    let wanted_state = pkg.state.opposite(settings.disable_mode);
 
     let mut commands = vec![];
-    for u in device.user_list.iter().filter(|&&u| {
-        !u.protected
-            && packages
-                .get(u.index)
-                .and_then(|user_pkgs| user_pkgs.get(selection.1))
-                .is_some_and(|row_pkg| {
-                    // Only apply to users where package is explicitly selected
-                    // OR if multi_user_mode is enabled AND this is the initiating user
-                    row_pkg.selected || (settings.multi_user_mode && u.index == selection.0)
-                })
-    }) {
+    for (u, wanted_state) in action_plan(packages, device, settings, selection, false) {
         let u_pkg = &packages[u.index][selection.1];
-        let wanted_state = if settings.multi_user_mode {
-            wanted_state
-        } else {
-            u_pkg.state.opposite(settings.disable_mode)
-        };
-
-        let actions = apply_pkg_state_commands(&u_pkg.into(), wanted_state, *u, device);
+        let actions = apply_pkg_state_commands(&u_pkg.into(), wanted_state, u, device);
 
         for (j, action) in actions.into_iter().enumerate() {
             let p_info = PackageInfo {
@@ -1590,4 +1650,65 @@ fn recap<'a>(settings: &Settings, recap: &SummaryEntry) -> Element<'a, Message, 
     .height(45)
     .style(style::Container::Frame)
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(state: PackageState, selected: bool) -> PackageRow {
+        PackageRow::new(
+            "com.example.app",
+            "",
+            Removal::Recommended,
+            state,
+            UadList::Misc,
+            selected,
+            false,
+        )
+    }
+
+    #[test]
+    fn row_action_preview_shows_each_users_own_action() {
+        let users = vec![
+            User {
+                id: 0,
+                index: 0,
+                protected: false,
+            },
+            User {
+                id: 10,
+                index: 1,
+                protected: false,
+            },
+        ];
+        let device = Phone {
+            user_list: users.clone(),
+            ..Phone::default()
+        };
+        // Uninstall mode, multi-user mode off.
+        let settings = DeviceSettings::default();
+        // Selected (enabled) on user 0; "Enable" pressed on user 10 where it is disabled.
+        let packages = vec![
+            vec![row(PackageState::Enabled, true)],
+            vec![row(PackageState::Disabled, false)],
+        ];
+
+        let preview = action_plan(&packages, &device, &settings, (1, 0), true);
+        assert_eq!(
+            preview,
+            [
+                (users[0], PackageState::Uninstalled),
+                (users[1], PackageState::Enabled)
+            ]
+        );
+
+        // Confirming marks the row selected; the commands then follow the same plan.
+        let mut confirmed = packages;
+        confirmed[1][0].selected = true;
+        assert_eq!(
+            action_plan(&confirmed, &device, &settings, (1, 0), false),
+            preview
+        );
+    }
 }
