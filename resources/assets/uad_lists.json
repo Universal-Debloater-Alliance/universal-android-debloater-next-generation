@@ -4403,11 +4403,11 @@
   },
   "com.motorola.timeweatherwidget": {
     "list": "Oem",
-    "description": "Provides time/weather widget on the home screen.\nhttps://en.wikipedia.org/wiki/Widget\n",
+    "description": "Moto Widget provides the home-screen time and weather widget. On the Moto G Stylus 2024 running Android 14, removal was reported to crash the Moto Personalize lock screen service.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
-    "removal": "Recommended"
+    "removal": "Advanced"
   },
   "com.motorola.camera2": {
     "list": "Oem",
@@ -4745,6 +4745,30 @@
     "labels": [],
     "removal": "Recommended"
   },
+  "com.samsung.android.drivingplus": {
+    "list": "Oem",
+    "description": "Samsung service that provides the Driving Report feature under Digital Wellbeing, showing driving-related activity and reports. Safe to remove if you do not use Driving Report.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+},
+"com.samsung.android.warrantycare": {
+    "list": "Oem",
+    "description": "Samsung service that provides warranty information and access to warranty and device diagnostics features in Settings. Safe to remove if you do not use these features.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+},
+"com.samsung.android.agent.storage": {
+    "list": "Oem",
+    "description": "Samsung Gallery Cloud Sync service. Handles syncing and backing up Gallery photos, videos and albums. Safe to remove if you do not use Gallery Cloud Sync.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+},
   "com.samsung.android.aircommandmanager": {
     "list": "Oem",
     "description": "AirCommandManager (FACM)\nGives you access to signature S Pen features. You can access Air-command anytime you are using your phone by simply taking out the S Pen.\nhttps://www.samsung.com/global/galaxy/what-is/air-command/\n",
@@ -7234,11 +7258,11 @@
   },
   "com.samsung.android.app.aodservice": {
     "list": "Oem",
-    "description": "Always On Display\nNOTE: This package handles the clock on the lockscreen, in addition to the AOD functionality.\nWhen enabled in settings it shows clock and notifications when you raise the phone or touch the screen.\nThis is basically a lower-power lock-screen. It could in theory reduce power draw if you check notifications/clock often as OLED screens draw minimal power showing a mostly black screen(black = pixel off), but in practice the number of times you'll unintentionally trigger it will likely eat up any potential power savings and more. And if your device doesn't have an OLED screen this will draw way more power.\nMost of these power savings could be applied to your standard lock-screen simply by making your background image completely black.",
+    "description": "Always On Display\nNOTE: This package handles the clock on the lockscreen, in addition to the AOD functionality.\nWhen enabled in settings it shows clock and notifications when you raise the phone or touch the screen.\nThis is basically a lower-power lock-screen. It could in theory reduce power draw if you check notifications/clock often as OLED screens draw minimal power showing a mostly black screen(black = pixel off), but in practice the number of times you'll unintentionally trigger it will likely eat up any potential power savings and more. And if your device doesn't have an OLED screen this will draw way more power.\nMost of these power savings could be applied to your standard lock-screen simply by making your background image completely black.\nWARNING (One UI 8 / Android 16, measured on a Galaxy A24): removing this package makes `com.android.systemui` crash on lockscreen unload with `SecurityException: Permission Denial: getIntentSender() from uid ... is not allowed to send as package com.samsung.android.app.aodservice` (facewidget plugin), and Settings > Now Bar crashes with `ActivityNotFoundException: com.samsung.settings.FaceWidgetNowBarSettings`.\nRestore with `pm install-existing --user 0 com.samsung.android.app.aodservice` if SystemUI starts crashing.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
-    "removal": "Advanced"
+    "removal": "Expert"
   },
   "com.samsung.android.app.galaxyfinder": {
     "list": "Oem",
@@ -17224,11 +17248,11 @@
   },
   "com.xiaomi.mi_connect_service": {
     "list": "Oem",
-    "description": "MiConnectService\nHandles connection to IoT stuff\nSeems to be linked to Mi Home (com.xiaomi.smarthome)\n",
+    "description": "MiConnectService\nHandles connection to IoT stuff\nSeems to be linked to Mi Home (com.xiaomi.smarthome)\nOn a Xiaomi 14T Pro, removing it together with (com.xiaomi.bluetooth) broke the sound adjustment and other earbud settings in the Xiaomi Earbuds app. Restoring both packages fixes this.\n",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
-    "removal": "Recommended"
+    "removal": "Advanced"
   },
   "com.mi.global.bbs": {
     "list": "Oem",
@@ -17834,11 +17858,11 @@
   },
   "com.xiaomi.bluetooth": {
     "list": "Oem",
-    "description": "MIUI Bluetooth Extension. Doesn't seem to affect bluetooth functionality. Can introduce a ~1s delay when switching audio playback apps; uninstalling fixes this issue. Tested on Poco M4 Pro 5G HyperOS 1.0.1.0. Note: If you deleted (com.xiaomi.xmsf) this package will likely send \"Bluetooth extension stopped working\" errors, uninstalling it removes them.",
+    "description": "MIUI Bluetooth Extension. Doesn't seem to affect basic bluetooth functionality, but on a Xiaomi 14T Pro removing it together with (com.xiaomi.mi_connect_service) broke the sound adjustment and other earbud settings in the Xiaomi Earbuds app. Restoring both packages fixes this. Can introduce a ~1s delay when switching audio playback apps; uninstalling fixes this issue. Tested on Poco M4 Pro 5G HyperOS 1.0.1.0. Note: If you deleted (com.xiaomi.xmsf) this package will likely send \"Bluetooth extension stopped working\" errors, uninstalling it removes them.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
-    "removal": "Recommended"
+    "removal": "Advanced"
   },
   "com.xiaomi.bluetooth.overlay": {
     "list": "Oem",
@@ -20446,7 +20470,6 @@
     "labels": []
   },
   "com.meizu.net.search": {
-    "leabel": "com.meizu.net.search",
     "description": "Chinese Search",
     "removal": "Recommended",
     "list": "Oem",
@@ -23162,8 +23185,8 @@
     "labels": []
   },
   "com.coloros.ocs.opencapabilityservice": {
-    "description": "Security things and something related to Chinese payment",
-    "removal": "Recommended",
+    "description": "Security things and something related to Chinese payment. Also seems to break Live Alerts",
+    "removal": "Advanced",
     "list": "Oem",
     "dependencies": [],
     "neededBy": [],
@@ -23468,56 +23491,56 @@
     "labels": []
   },
   "com.android.systemui.overlay.fingerprint.anim.ccyh": {
-    "description": "Fingerprint animation from a lot of PNG files",
-    "removal": "Recommended",
+    "description": "Fingerprint animation Flare when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
+    "removal": "Advanced",
     "list": "Oem",
     "dependencies": [],
     "neededBy": [],
     "labels": []
   },
   "com.android.systemui.overlay.fingerprint.anim.jhsy": {
-    "description": "Fingerprint animation from a lot of PNG files",
-    "removal": "Recommended",
+    "description": "Fingerprint animation ??? when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
+    "removal": "Advanced",
     "list": "Oem",
     "dependencies": [],
     "neededBy": [],
     "labels": []
   },
   "com.android.systemui.overlay.fingerprint.anim.jslz": {
-    "description": "Fingerprint animation from a lot of PNG files",
-    "removal": "Recommended",
+    "description": "Fingerprint animation Sparks when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
+    "removal": "Advanced",
     "list": "Oem",
     "dependencies": [],
     "neededBy": [],
     "labels": []
   },
   "com.android.systemui.overlay.fingerprint.anim.lgsy": {
-    "description": "Fingerprint animation from a lot of PNG files",
-    "removal": "Recommended",
+    "description": "Fingerprint animation ??? when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
+    "removal": "Advanced",
     "list": "Oem",
     "dependencies": [],
     "neededBy": [],
     "labels": []
   },
   "com.android.systemui.overlay.fingerprint.anim.nlgs": {
-    "description": "Fingerprint animation from a lot of PNG files",
-    "removal": "Recommended",
+    "description": "Fingerprint animation ??? when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
+    "removal": "Advanced",
     "list": "Oem",
     "dependencies": [],
     "neededBy": [],
     "labels": []
   },
   "com.android.systemui.overlay.fingerprint.anim.tyjw": {
-    "description": "Fingerprint animation from a lot of PNG files",
-    "removal": "Recommended",
+    "description": "Fingerprint animation ??? when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
+    "removal": "Advanced",
     "list": "Oem",
     "dependencies": [],
     "neededBy": [],
     "labels": []
   },
   "com.android.systemui.overlay.fingerprint.anim.xklc": {
-    "description": "Fingerprint animation from a lot of PNG files",
-    "removal": "Recommended",
+    "description": "Fingerprint animation Ripple when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
+    "removal": "Advanced",
     "list": "Oem",
     "dependencies": [],
     "neededBy": [],
@@ -26189,8 +26212,8 @@
     "labels": []
   },
   "com.vivo.upslide": {
-    "description": "System navigation\nNeeded for secure and smart things.",
-    "removal": "Recommended",
+    "description": "System navigation\nNeeded for secure and smart things.\nProvides the gesture navigation settings. On a Vivo Y15s (V2125), removing it broke those settings; restoring it brought them back.",
+    "removal": "Expert",
     "list": "Oem",
     "dependencies": [],
     "neededBy": [],
@@ -27788,7 +27811,7 @@
   },
   "com.android.systemui.overlay.fingerprint.anim.cosmos": {
     "list": "Oem",
-    "description": "Fingerprint Animation Cosmos when unlocking phone.",
+    "description": "Fingerprint animation Cosmos when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
@@ -27796,7 +27819,7 @@
   },
   "com.android.systemui.overlay.fingerprint.anim.fireworks": {
     "list": "Oem",
-    "description": "Fingerprint Animation Fireworks when unlocking phone.",
+    "description": "Fingerprint animation Fireworks when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
@@ -27804,7 +27827,7 @@
   },
   "com.android.systemui.overlay.fingerprint.anim.fy": {
     "list": "Oem",
-    "description": "Fingerprint Animation Fy when unlocking phone.",
+    "description": "Fingerprint animation Stardust when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
@@ -27812,7 +27835,7 @@
   },
   "com.android.systemui.overlay.fingerprint.anim.none": {
     "list": "Oem",
-    "description": "Fingerprint Animation None when unlocking phone.",
+    "description": "Fingerprint animation None when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
@@ -27820,7 +27843,7 @@
   },
   "com.android.systemui.overlay.fingerprint.anim.ripple": {
     "list": "Oem",
-    "description": "Fingerprint Animation Ripple when unlocking phone.",
+    "description": "Fingerprint animation Ripple when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
@@ -27828,7 +27851,7 @@
   },
   "com.android.systemui.overlay.fingerprint.anim.stripe": {
     "list": "Oem",
-    "description": "Fingerprint Animation Stripe when unlocking phone.",
+    "description": "Fingerprint animation Stripe when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
@@ -27836,7 +27859,7 @@
   },
   "com.android.systemui.overlay.fingerprint.anim.sw": {
     "list": "Oem",
-    "description": "Fingerprint Animation Sw when unlocking phone.",
+    "description": "Fingerprint animation Bubble when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
@@ -28350,8 +28373,8 @@
     "labels": []
   },
   "com.oplus.metis": {
-    "description": "Metis\nUser Behavior Records. Hidden with no activities. Collects data.",
-    "removal": "Recommended",
+    "description": "Metis\nUser Behavior Records. Hidden with no activities. Collects data. Also seems to break Live Alerts",
+    "removal": "Advanced",
     "list": "Oem",
     "dependencies": [],
     "neededBy": [],
@@ -32781,14 +32804,6 @@
     "labels": [],
     "removal": "Advanced"
   },
-  "com.aura.oobe.kddi": {
-    "list": "Carrier",
-    "description": "Aura from Unity\nPersistent notification until you click on it and agree to install games. Sort of game cloud pre-installed in some au carrier phones\nSafe to remove.",
-    "dependencies": [],
-    "neededBy": [],
-    "labels": [],
-    "removal": "Recommended"
-  },
   "com.aura.oobe.ntt": {
     "list": "Carrier",
     "description": "Aura from Unity\nPersistent notification until you click on it and agree to install games. Sort of game cloud pre-installed in some docomo carrier phones\nSafe to remove.",
@@ -32832,22 +32847,6 @@
   "com.aura.oobe.ml": {
     "list": "Oem",
     "description": "Aura from Unity\nPersistent notification until you click on it and agree to install games. Sort of game cloud pre-installed in some Motorola\nSafe to remove.",
-    "dependencies": [],
-    "neededBy": [],
-    "labels": [],
-    "removal": "Recommended"
-  },
-  "com.aura.oobe.motorola": {
-    "list": "Oem",
-    "description": "Aura from Unity\nPersistent notification until you click on it and agree to install games. Sort of game cloud pre-installed in some Motorola\nSafe to remove.",
-    "dependencies": [],
-    "neededBy": [],
-    "labels": [],
-    "removal": "Recommended"
-  },
-  "com.dti.motorola": {
-    "list": "Oem",
-    "description": "Digital Turbine\nPersistent notification until you click on it and agree to install games. Sort of game cloud pre-installed in some Motorola\nSafe to remove.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
@@ -34194,7 +34193,7 @@
   },
   "com.aura.oobe.motorola": {
     "list": "Carrier",
-    "description": "MotoApps\nIt's something to install apps, but it's an advertising company.",
+    "description": "Aura (also called AppCloud or MotoApps), an app-promotion service by Unity (formerly ironSource), preinstalled on some Motorola phones. It shows a persistent notification after setup until you agree to install suggested apps and games. It provides no system function. Safe to remove.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
@@ -34202,7 +34201,7 @@
   },
   "com.dti.motorola": {
     "list": "Carrier",
-    "description": "Mobile Services Manager\nit's something for install apps but it's useless and a lot permissions.",
+    "description": "Digital Turbine app installer, shown as Mobile Services Manager. Digital Turbine is an advertising company that installs promoted apps through deals with phone makers and carriers. It shows a persistent notification until you agree to install games, and it holds many permissions, including installing apps. It provides no system function. Safe to remove.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
@@ -38198,11 +38197,11 @@
   },
   "com.vivo.simplelauncher": {
     "list": "Oem",
-    "description": "Simple launcher, Simple View.",
+    "description": "Simple launcher, Simple View.\nOn a Vivo Y15s (V2125), removing it broke gesture navigation; restoring it fixed it.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
-    "removal": "Recommended"
+    "removal": "Expert"
   },
   "com.vivo.card": {
     "list": "Oem",
@@ -41734,7 +41733,7 @@
   },
   "com.aura.oobe.kddi": {
     "list": "Carrier",
-    "description": "AppCloud\nSeems to exist to try to get you to download games and another testimonial.",
+    "description": "Aura (also called AppCloud), an app-promotion service by Unity (formerly ironSource), preinstalled on some au (KDDI) carrier phones. It shows a persistent notification until you agree to install suggested apps and games. It provides no system function. Safe to remove.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
@@ -43558,6 +43557,86 @@
     "labels": [],
     "removal": "Recommended"
   },
+  "com.oplus.leftscreen": {
+    "description": "HiAssistant\nLeftmost screen of the system launcher replacing Google's Discover feed. Displays Yandex search bar, weather, news and of course ads.\nThere's no setting to choose a feed for the left screen or to get rid of it (for Android 13 at least).\nUninstalling brings Google feed back. Disabling removes the left screen altogether, same as uninstalling it along with Google app. All options are safe to do, so choose accordingly.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "list": "Oem",
+    "removal": "Advanced"
+  },
+  "android.frameworkres.overlay.defaultmms": {
+    "description": "DefaultMmsOverlayConfig\nHas no code inside, only has a single string referring to com.android.mms as 'config_defaultSms'. The default SMS app menu remained functional after removing. Outside of it being a RRO (Resource Runtime Overlay) there're zero mentions of it online.\nOverlays work by mapping resources defined in the overlay package to resources defined in the target package. When an app attempts to resolve the value of a resource in the target package, the value of the overlay resource the target resource is mapped to is returned instead.\nhttps://source.android.com/docs/core/runtime/rros",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "list": "Aosp",
+    "removal": "Advanced"
+  },
+  "com.android.carrierconfig.oplus.overlay": {
+    "description": "Required for com.android.carrierconfig on ColorOS-based devices.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "list": "Oem",
+    "removal": "Advanced"
+  },
+  "com.android.carrierconfig.overlay": {
+    "description": "Needed for (com.android.carrierconfig).",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "list": "Aosp",
+    "removal": "Advanced"
+  },
+  "com.android.systemui.overlay.fingerprint.anim.xw": {
+    "description": "Fingerprint animation Swirl when unlocking phone.\nHas the animation in a PNG sequence and an MP4 for preview in settings. Found on ColorOS-based devices.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "list": "Oem",
+    "removal": "Advanced"
+  },
+  "com.google.android.signature": {
+    "description": "Signatures\nAllows users to draw, type, or photograph their signatures and store multiple iterations in a central vault for use by apps supporting it. Useful for signing PDFs or other documents.\nRemoving may break some apps in the future. Supports Android 12 or newer.\nhttps://www.androidauthority.com/google-android-signature-app-3682305/",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "list": "Google",
+    "removal": "Expert"
+  },
+  "com.oplus.commercial": {
+    "description": "CommercialMidGround\nCentral service to send and display ads to users of '92 Lock Screen', 'Wallpaper Carousel' and 'Glance Search'.\nRuns in background if any of mentioned apps are used.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "list": "Oem",
+    "removal": "Recommended"
+  },
+  "com.oplus.framework.rro.realme": {
+    "description": "A runtime resource overlay (RRO) is a package that changes the resource values of a target package at runtime. For example, an app installed on the system image might change its behavior based upon the value of a resource. Rather than hardcoding the resource value at build time, an RRO installed on a different partition can change the values of the app's resources at runtime.\nRROs can be enabled or disabled. You can programmatically set the enable/disable state to toggle an RRO's ability to change resource values. RROs are disabled by default (however, static RROs are enabled by default).\nhttps://source.android.com/docs/core/runtime/rros",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "list": "Oem",
+    "removal": "Expert"
+  },
+  "com.oplus.multimedia.dirac": {
+    "description": "OplusDiracService\nReal Sound Technology setting, basically chooses preset equalizers depending on the currently playing content for Dirac audio, a speaker tuning solution used in various devices.\nRemoving will make the setting disappear.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "list": "Oem",
+    "removal": "Advanced"
+  },
+  "oplus": {
+    "description": "Same as 'android' package but specific to ColorOS devices, has similarly ominous package naming.\nSame icon and name, placed in /system-ext/framework similarly to /system/framework of 'android', same purpose of being framework-res, etc.\nHighly advise against removing it.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "list": "Oem",
+    "removal": "Unsafe"
+  },
     "com.android.permissioncontroller": {
     "list": "Aosp",
     "description": "Allows the user to choose what permissions an app can have. After removing it, it cant't be able to open app settings, and causes a bootloop when restarting. Don't remove it please.",
@@ -43689,6 +43768,110 @@
   "ro.orange.tvlive": {
     "list": "Carrier",
     "description": "OrangeTV Go\nPreloaded on devices sold by Orange Romania.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "com.oplus.tips": {
+    "list": "Oem",
+    "description": "Tips app preinstalled on OPlus (ColorOS/OxygenOS) devices.\nSafe to remove if you don't need it.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "com.coloros.translate": {
+    "list": "Oem",
+    "description": "ColorOS Translate app.\nSafe to remove if you don't use it. The translation engine is a separate package (com.coloros.translate.engine).",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "wool.match.color.sort.jam.puzzle": {
+    "list": "Misc",
+    "description": "Third-party color sort puzzle game found preinstalled on some devices.\nSafe to remove if you don't play it.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "com.google.android.safetycore": {
+    "list": "Google",
+    "description": "Android System SafetyCore. Provides on-device infrastructure for classifying content, used by features such as Sensitive Content Warnings in Google Messages.\nRemoving it disables those features. Other messaging features are not affected.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.fitbit.FitbitMobile": {
+    "list": "Misc",
+    "description": "Fitbit app.\nSafe to remove if you don't use a Fitbit device or account. Removing it stops syncing with Fitbit devices.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "com.huawei.featurelayer.sharedfeature.xrkit": {
+    "list": "Oem",
+    "description": "Huawei AR Engine / XR feature layer (~11 MB APK under /hw_product/) with native AR Engine libraries and classes.dex (v11.0.0.305). Huawei flags it removable (PARSE_IS_REMOVABLE_PREINSTALLED_APK). Only an empty license activity, no permissions, 0 launches/usage. com.huawei.arengine.service is a separate package. Safe to remove if you do not use AR features. Same family as com.huawei.featurelayer.sharedfeature.map.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "com.huawei.frameworkhwext.honor": {
+    "list": "Oem",
+    "description": "EMUI runtime resource overlay targeting androidhwext (priority 5, ~33 KB), likely the Honor-branded skin. No code, native libs, or permissions; only 43 resource overrides: 35 EMUI accent colors (base #ff007dff -> #ff00b1ff plus gradient colors emui_center_color #ff8356e7 and emui_end_color #ffff00d0) and 8 progressbar_indeterminate_emui1..8 drawables (32 PNGs). Disabling/removing falls back to base androidhwext resources; worst case is a different accent color and default spinner, no bootloop risk. On HMA-L29 it was inactive (STATE_DISABLED) and the UI matched base accent colors. Advanced (cosmetic overlay); target androidhwext itself is the bootloop-critical package.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.huawei.livewallpaper.matetwenty": {
+    "list": "Oem",
+    "description": "Mate 20 live wallpapers 'HuaShan' (HuaShanService) and 'YinHe' (YinHeService), ~56.5 MB APK under /hw_product/ (36 KB classes.dex + mostly image assets). No runtime permissions; 0 launches/usage; active wallpaper was SystemUI's HwImageWallpaper, not this package. Only remove if you do not use these live wallpapers. Consistent with other com.huawei.livewallpaper.* entries.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "com.samsung.android.settingshelper": {
+    "list": "Oem",
+    "description": "SHClient - Samsung Settings helper built on the DeepSky SDK (`com.samsung.android.app.sdk.deepsky.contract.search.*`, `deepsky.feedback`).\nProvides search/suggestion data and the manage-storage screen used by the Settings app, and holds privileged permissions such as WRITE_SECURE_SETTINGS.\nRemoving it is not known to bootloop the device, but Settings search and suggestion cards may be affected.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.samsung.android.simagent": {
+    "list": "Oem",
+    "description": "SIM Agent.\nExposes `EntitlementProvider` (carrier/SIM entitlements) and bundles Firebase (`FirebaseInitProvider`), so it can phone home with device and carrier data.\nHandles SIM state changes and VoWiFi/eSIM provisioning checks, and may affect Call & Text on other devices. No UI, no launcher icon.\nVerified on Android 16 (Galaxy A24): removing it breaks nothing in calls, SMS or SIM Manager, but Samsung ecosystem features were not tested.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.samsung.android.intellivoiceservice": {
+    "list": "Oem",
+    "description": "IntelliVoiceService (Samsung) - voice/AI backend for Bixby and Galaxy AI.\nProvides ASR (`com.samsung.bixby.asr.AsrNativeJNI`), speech-to-text/text-to-speech, on-device language packs and translation (`com.samsung.scs.Translator`), plus screen understanding.\nShips roughly 81 MB of on-device models. Safe to remove if you don't use Bixby or Galaxy AI voice features.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "com.samsung.android.visual.cloudcore": {
+    "list": "Oem",
+    "description": "VisualCloudCore - C2PA (Content Credentials) support for Samsung Camera and Gallery.\nContains the C2PA engine (`IDpsC2pa`, `C2paLibV1`/`C2paLibV2`, `libC2paDps.camera.samsung.so`) that signs and verifies content provenance manifests for photos and videos.\nRemoving it breaks content credentials/provenance only; camera and gallery keep working.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.sidia.suframa.notification": {
+    "list": "Carrier",
+    "description": "Suframa notification app, preloaded on Brazilian Samsung firmware and signed by SIDIA (Samsung's Manaus R&D institute).\nShows tax-incentive (Suframa) notices. Around 88 KB, no user-facing function.\nRegional bloat.",
     "dependencies": [],
     "neededBy": [],
     "labels": [],
