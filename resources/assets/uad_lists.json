@@ -43596,5 +43596,117 @@
     "neededBy": [],
     "labels": [],
     "removal": "Recommended"
+  },
+  "com.tcl.logkit": {
+    "list": "Oem",
+    "description": "TCL Logkit, on TCL Google TV / Android TV sets. TCL's log capture tool for support and diagnostics. Starts at boot and has internet and all-files access.\nNothing visible changes without it.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "com.tcl.partnercustomizer": {
+    "list": "Oem",
+    "description": "TCL's partner customisation for the Google TV Home screen: it gives the stock launcher TCL's own rows and layout.\nWithout it the Home screen loses TCL's additions; Google's own rows stay.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.tcl.tv.tclhome_passive": {
+    "list": "Oem",
+    "description": "TCL Home (passive). A background service on TCL TVs that starts at boot and pushes TCL content and promotions to the Home screen. Has internet, notification and media access.\nNot needed for live TV, inputs or casting.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "com.tcl.channelplus": {
+    "list": "Oem",
+    "description": "TCL Channel / TCL Live (APK TCL_Live): TCL's free ad-supported streaming channels. It can add its channels to the TV's programme guide (WRITE_EPG_DATA).\nSafe to remove if you don't watch them.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "com.tcl.waterfall.overseas": {
+    "list": "Oem",
+    "description": "TCL's film and show recommendation browser on TCL TVs sold outside China. Needs internet.\nSafe to remove. Not every region's firmware ships it.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "com.tcl.messagebox": {
+    "list": "Oem",
+    "description": "TCL Message Box: TCL's notices and promotional messages on the TV. Runs as the system user.\nSafe to remove.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "com.tcl.exhibit": {
+    "list": "Oem",
+    "description": "TCL retail demo (store mode) app for TVs on display in shops. Has internet, Bluetooth and secure-settings access.\nSafe to remove at home.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "com.tcl.esticker": {
+    "list": "Oem",
+    "description": "TCL E-Sticker: the on-screen feature stickers shown on TVs on display in shops. Runs as the system user.\nSafe to remove at home.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "com.tcl.hotelmenu": {
+    "list": "Oem",
+    "description": "TCL Hotel Menu: the settings menu for hotel (hospitality) mode on TCL TVs. Privileged app.\nSafe to remove at home. Keep it on a TV that is run in hotel mode.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "com.tcl.repairguide": {
+    "list": "Oem",
+    "description": "TCL Repair Guide: a self-help troubleshooting and diagnostics app on TCL TVs. Requests location, Bluetooth, HDMI-CEC and screen-capture permissions.\nSafe to remove if you don't use it.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "com.tcl.ocean.instructions": {
+    "list": "Oem",
+    "description": "TCL e-manual (APK OceanInstructions): the on-screen user manual on TCL TVs. Starts at boot.\nSafe to remove if you don't read the manual on the TV.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Recommended"
+  },
+  "com.tcl.gamebar": {
+    "list": "Oem",
+    "description": "TCL Game Bar (APK GameBar_OS): the overlay with game mode and VRR information for consoles and PCs. Runs as the system user.\nWithout it the Game Bar no longer opens.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.tcl.ui_mediaCenter": {
+    "list": "Oem",
+    "description": "TCL Media Center: the built-in player for photos, music and video on USB drives. Runs as the system user.\nWithout it you need another player app (VLC, for example) for USB drives.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
+  },
+  "com.tcl.gallery": {
+    "list": "Oem",
+    "description": "TCL Gallery (APK Gallery_Abroad): the photo viewer for USB drives, and TCL's own screensaver. Runs as the system user.\nRemoving it also removes that screensaver, so choose another screensaver first.",
+    "dependencies": [],
+    "neededBy": [],
+    "labels": [],
+    "removal": "Advanced"
   }
 }
