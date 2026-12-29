@@ -59,7 +59,6 @@ pub struct List {
     selected_package_state: Option<PackageState>,
     selected_list: Option<UadList>,
     pub selected_user: Option<User>,
-    all_selected: bool,
     pub input_value: String,
     description: String,
     description_content: text_editor::Content,
@@ -249,13 +248,37 @@ impl List {
         }
     }
 
-    fn control_panel(&self, selected_device: &Phone) -> Element<'_, Message, Theme, Renderer> {
+    fn all_visible_selected(&self, settings: &Settings) -> bool {
+        let selected_user = self.selected_user.unwrap_or_default();
+        let Some(packages) = self.phone_packages.get(selected_user.index) else {
+            return false;
+        };
+        let mut selectable = self
+            .filtered_packages
+            .iter()
+            .map(|&index| &packages[index])
+            .filter(|package| Self::can_select_package(package, settings));
+        selectable
+            .next()
+            .is_some_and(|first| first.selected && selectable.all(|package| package.selected))
+    }
+
+    fn can_select_package(package: &PackageRow, settings: &Settings) -> bool {
+        package.removal != Removal::Unsafe || settings.general.expert_mode
+    }
+
+    fn control_panel(
+        &self,
+        settings: &Settings,
+        selected_device: &Phone,
+    ) -> Element<'_, Message, Theme, Renderer> {
         let search_packages = text_input("Search packages...", &self.input_value)
             .width(Length::Fill)
             .on_input(Message::SearchInputChanged)
             .padding([5, 10]);
 
-        let select_all_checkbox = checkbox(self.all_selected)
+        let all_selected = self.all_visible_selected(settings);
+        let select_all_checkbox = checkbox(all_selected)
             .on_toggle(Message::ToggleAllSelected)
             .size(20)
             .style(style::CheckBox::SettingsEnabled)
@@ -264,7 +287,7 @@ impl List {
         let col_sel_all = row![
             tooltip(
                 select_all_checkbox,
-                if self.all_selected {
+                if all_selected {
                     "Deselect all"
                 } else {
                     "Select all"
@@ -403,7 +426,7 @@ impl List {
                 .center_x(Length::Shrink)
                 .style(style::Container::BorderedFrame);
 
-        let control_panel = self.control_panel(selected_device);
+        let control_panel = self.control_panel(settings, selected_device);
 
         // Fallback notifications area
         let notifications_area: Element<'_, Message, Theme, Renderer> =
@@ -914,7 +937,6 @@ impl List {
                 );
             }
         }
-        self.all_selected = selected;
         Task::none()
     }
 
@@ -961,7 +983,7 @@ impl List {
 
         match *row_message {
             RowMessage::ToggleSelection(toggle) => {
-                if package.removal == Removal::Unsafe && !settings.general.expert_mode {
+                if !Self::can_select_package(package, settings) {
                     package.selected = false;
                     return Task::none();
                 }
@@ -1590,4 +1612,174 @@ fn recap<'a>(settings: &Settings, recap: &SummaryEntry) -> Element<'a, Message, 
     .height(45)
     .style(style::Container::Frame)
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn package(name: &str, removal: Removal) -> PackageRow {
+        PackageRow::new(
+            name,
+            "",
+            removal,
+            PackageState::Enabled,
+            UadList::Unlisted,
+            false,
+            false,
+        )
+    }
+
+    struct ListFixture {
+        list: List,
+        settings: Settings,
+        phone: Phone,
+        list_state: UadListState,
+    }
+
+    impl ListFixture {
+        fn new(rows: Vec<PackageRow>) -> Self {
+            let mut fixture = Self {
+                list: List::default(),
+                settings: Settings::for_list_tests(),
+                phone: Phone {
+                    user_list: vec![User::default()],
+                    ..Phone::default()
+                },
+                list_state: UadListState::Done,
+            };
+            fixture.update(Message::ApplyFilters(vec![rows]));
+            fixture
+        }
+
+        fn recommended_rows() -> Self {
+            Self::new(vec![
+                package("com.example.alpha", Removal::Recommended),
+                package("com.example.beta", Removal::Recommended),
+            ])
+        }
+
+        fn update(&mut self, message: Message) {
+            drop(self.list.update(
+                &mut self.settings,
+                &mut self.phone,
+                &mut self.list_state,
+                message,
+            ));
+        }
+
+        fn search(&mut self, query: &str) {
+            self.update(Message::SearchInputChanged(query.to_owned()));
+        }
+
+        fn all_visible_selected(&self) -> bool {
+            self.list.all_visible_selected(&self.settings)
+        }
+
+        fn toggle_all_visible(&mut self) {
+            self.update(Message::ToggleAllSelected(!self.all_visible_selected()));
+        }
+    }
+
+    #[test]
+    fn select_all_follows_search_results() {
+        let mut fixture = ListFixture::recommended_rows();
+
+        fixture.search("alpha");
+        assert_eq!(fixture.list.filtered_packages, [0]);
+        fixture.toggle_all_visible();
+        assert!(fixture.all_visible_selected());
+
+        fixture.search("");
+        assert_eq!(fixture.list.filtered_packages, [0, 1]);
+        assert!(!fixture.all_visible_selected());
+        assert_eq!(fixture.list.selected_packages, [(0, 0)]);
+
+        fixture.search("alpha");
+        assert!(fixture.all_visible_selected());
+
+        fixture.search("no match");
+        assert_eq!(fixture.list.filtered_packages, Vec::<usize>::new());
+        fixture.update(Message::ToggleAllSelected(true));
+        assert!(!fixture.all_visible_selected());
+        assert_eq!(fixture.list.selected_packages, [(0, 0)]);
+    }
+
+    #[test]
+    fn deselecting_visible_packages_keeps_hidden_selections() {
+        let mut fixture = ListFixture::recommended_rows();
+
+        fixture.toggle_all_visible();
+        fixture.search("alpha");
+        fixture.toggle_all_visible();
+
+        assert!(!fixture.all_visible_selected());
+        assert!(!fixture.list.phone_packages[0][0].selected);
+        assert!(fixture.list.phone_packages[0][1].selected);
+        assert_eq!(fixture.list.selected_packages, [(0, 1)]);
+    }
+
+    #[test]
+    fn select_all_follows_individual_row_toggles() {
+        let mut fixture = ListFixture::recommended_rows();
+
+        fixture.update(Message::List(0, RowMessage::ToggleSelection(true)));
+        assert!(!fixture.all_visible_selected());
+        fixture.update(Message::List(1, RowMessage::ToggleSelection(true)));
+        assert!(fixture.all_visible_selected());
+        fixture.update(Message::List(0, RowMessage::ToggleSelection(false)));
+        assert!(!fixture.all_visible_selected());
+    }
+
+    #[test]
+    fn select_all_follows_the_active_user() {
+        let mut fixture = ListFixture::recommended_rows();
+        let other_user = User {
+            id: 10,
+            index: 1,
+            ..User::default()
+        };
+        fixture.phone.user_list.push(other_user);
+        fixture
+            .list
+            .phone_packages
+            .push(vec![package("com.example.alpha", Removal::Recommended)]);
+
+        fixture.toggle_all_visible();
+        fixture.update(Message::UserSelected(other_user));
+        assert!(!fixture.all_visible_selected());
+        assert_eq!(fixture.list.selected_packages, [(0, 0), (0, 1)]);
+
+        fixture.update(Message::UserSelected(User::default()));
+        assert!(fixture.all_visible_selected());
+    }
+
+    #[test]
+    fn select_all_respects_unsafe_row_selection() {
+        let mut fixture = ListFixture::new(vec![
+            package("com.example.alpha", Removal::Recommended),
+            package("com.example.unsafe", Removal::Unsafe),
+        ]);
+
+        fixture.update(Message::RemovalSelected(Removal::All));
+        assert_eq!(fixture.list.filtered_packages, [0, 1]);
+        fixture.toggle_all_visible();
+        assert!(fixture.all_visible_selected());
+        assert!(!fixture.list.phone_packages[0][1].selected);
+        assert_eq!(fixture.list.selected_packages, [(0, 0)]);
+
+        fixture.toggle_all_visible();
+        assert!(!fixture.all_visible_selected());
+        assert_eq!(fixture.list.selected_packages, []);
+
+        fixture.search("unsafe");
+        fixture.toggle_all_visible();
+        assert!(!fixture.all_visible_selected());
+        assert_eq!(fixture.list.selected_packages, []);
+
+        fixture.settings.general.expert_mode = true;
+        fixture.toggle_all_visible();
+        assert!(fixture.all_visible_selected());
+        assert_eq!(fixture.list.selected_packages, [(0, 1)]);
+    }
 }

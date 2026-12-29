@@ -69,6 +69,20 @@ pub enum Message {
 }
 
 impl Settings {
+    #[cfg(test)]
+    pub(super) fn for_list_tests() -> Self {
+        Self {
+            general: GeneralSettings {
+                theme: String::new(),
+                expert_mode: false,
+                backup_folder: PathBuf::new(),
+            },
+            device: DeviceSettings::default(),
+            is_loading: false,
+            modal: None,
+        }
+    }
+
     pub fn update(
         &mut self,
         phone: &Phone,
