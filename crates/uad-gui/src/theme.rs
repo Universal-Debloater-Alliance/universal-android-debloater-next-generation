@@ -1,6 +1,7 @@
 use iced::theme::{self, Mode, Palette, Style};
 use iced::{Color, color};
 use std::sync::LazyLock;
+use uad_core::i18n::t;
 
 /*
 In-memory caching.
@@ -60,6 +61,17 @@ pub struct ColorPalette {
 
 impl Theme {
     pub const ALL: [Self; 4] = [Self::Auto, Self::Lupin, Self::Dark, Self::Light];
+
+    /// Stable value persisted in `config.toml`; never translate this.
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto (follow system theme)",
+            Self::Dark => "Dark",
+            Self::Light => "Light",
+            Self::Lupin => "Lupin",
+        }
+    }
 
     #[allow(
         clippy::unreadable_literal,
@@ -137,16 +149,12 @@ impl Theme {
 
 impl std::fmt::Display for Theme {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}",
-            match self {
-                Self::Dark => "Dark",
-                Self::Light => "Light",
-                Self::Lupin => "Lupin",
-                Self::Auto => "Auto (follow system theme)",
-            }
-        )
+        f.write_str(match self {
+            Self::Dark => t("theme.dark"),
+            Self::Light => t("theme.light"),
+            Self::Lupin => t("theme.lupin"),
+            Self::Auto => t("theme.auto"),
+        })
     }
 }
 

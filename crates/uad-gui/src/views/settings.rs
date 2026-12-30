@@ -14,6 +14,7 @@ use iced::widget::{Space, button, checkbox, column, container, pick_list, radio,
 use iced::{Alignment, Element, Length, Renderer, Task, alignment};
 use log::{debug, error, info};
 use std::path::PathBuf;
+use uad_core::i18n::{self, t, t_args};
 use uad_core::{
     config::{BackupSettings, Config, DeviceSettings, GeneralSettings},
     save::{backup_phone, list_available_backup_user, list_available_backups, restore_backup},
@@ -29,6 +30,41 @@ pub enum PopUpModal {
     ExportUninstalled,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LanguageChoice {
+    Auto,
+    English,
+    Russian,
+}
+
+impl LanguageChoice {
+    const ALL: [Self; 3] = [Self::Auto, Self::English, Self::Russian];
+
+    const fn code(self) -> &'static str {
+        match self {
+            Self::Auto => "",
+            Self::English => "en",
+            Self::Russian => "ru",
+        }
+    }
+
+    fn from_code(code: &str) -> Self {
+        match code {
+            "en" => Self::English,
+            "ru" => Self::Russian,
+            _ => Self::Auto,
+        }
+    }
+
+    fn label(self) -> String {
+        match self {
+            Self::Auto => t("settings.language.auto").to_string(),
+            Self::English => "English".to_string(),
+            Self::Russian => "Русский".to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Settings {
     pub general: GeneralSettings,
@@ -39,8 +75,10 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
+        let general = Config::load_configuration_file().general;
+        i18n::set_language(i18n::resolve(&general.language));
         Self {
-            general: Config::load_configuration_file().general,
+            general,
             device: DeviceSettings::default(),
             is_loading: false,
             modal: None,
@@ -55,6 +93,7 @@ pub enum Message {
     DisableMode(bool),
     MultiUserMode(bool),
     ApplyTheme(Theme),
+    ApplyLanguage(String),
     UrlPressed(PathBuf),
     BackupSelected(DisplayablePath),
     BackupDevice,
@@ -83,6 +122,7 @@ impl Settings {
             Message::DisableMode(toggled) => self.handle_disable_mode(phone, toggled),
             Message::MultiUserMode(toggled) => self.handle_multi_user_mode(phone, toggled),
             Message::ApplyTheme(theme) => self.handle_apply_theme(phone, theme),
+            Message::ApplyLanguage(language) => self.handle_apply_language(language),
             Message::UrlPressed(url) => Self::handle_url_pressed(url),
             Message::LoadDeviceSettings => self.handle_load_device_settings(phone),
             Message::BackupSelected(d_path) => self.handle_backup_selected(d_path),
@@ -131,7 +171,16 @@ impl Settings {
     }
 
     fn handle_apply_theme(&mut self, _phone: &Phone, theme: Theme) -> Task<Message> {
-        self.general.theme = theme.to_string();
+        self.general.theme = theme.id().to_string();
+        debug!("Config change: {self:?}");
+        let mut config = Config::load_configuration_file();
+        config.save_device_settings(self.device.clone(), self.general.clone());
+        Task::none()
+    }
+
+    fn handle_apply_language(&mut self, language: String) -> Task<Message> {
+        i18n::set_language(i18n::resolve(&language));
+        self.general.language = language;
         debug!("Config change: {self:?}");
         let mut config = Config::load_configuration_file();
         config.save_device_settings(self.device.clone(), self.general.clone());
@@ -258,19 +307,20 @@ impl Settings {
                     }
                 }
                 if restore_result.skipped_count > 0 {
-                    self.device.backup.backup_state = format!(
-                        "Restore completed with {} packages skipped (not found on device)",
-                        restore_result.skipped_count
+                    self.device.backup.backup_state = t_args(
+                        "settings.restore_skipped",
+                        &[("count", &restore_result.skipped_count.to_string())],
                     );
                 } else if restore_result.packages.is_empty() {
                     if get_android_sdk(&phone.adb_id) == 0 {
-                        self.device.backup.backup_state = "Device is not connected".to_string();
+                        self.device.backup.backup_state =
+                            t("settings.device_not_connected").to_string();
                     } else {
                         self.device.backup.backup_state =
-                            "Device state is already restored".to_string();
+                            t("settings.already_restored").to_string();
                     }
                 } else {
-                    self.device.backup.backup_state = "Restore completed successfully".to_string();
+                    self.device.backup.backup_state = t("settings.restore_success").to_string();
                 }
                 info!(
                     "[RESTORE] Restoring backup {}",
@@ -361,13 +411,15 @@ impl Settings {
 
     fn build_no_device_content(&self) -> Element<'_, Message, Theme, Renderer> {
         column![
-            text("Theme").size(26),
+            text(t("settings.title.language")).size(26),
+            self.language_container(),
+            text(t("settings.title.theme")).size(26),
             self.theme_container(),
-            text("General").size(26),
+            text(t("settings.title.general")).size(26),
             self.general_container(),
-            text("Current device").size(26),
+            text(t("settings.title.device")).size(26),
             Self::no_device_container(),
-            text("Backup / Restore").size(26),
+            text(t("settings.title.backup")).size(26),
             Self::no_device_container(),
         ]
         .width(Length::Fill)
@@ -381,19 +433,44 @@ impl Settings {
         apps_view: &AppsView,
     ) -> Element<'_, Message, Theme, Renderer> {
         column![
-            text("Theme").size(26),
+            text(t("settings.title.language")).size(26),
+            self.language_container(),
+            text(t("settings.title.theme")).size(26),
             self.theme_container(),
-            text("General").size(26),
+            text(t("settings.title.general")).size(26),
             self.general_container(),
-            text("Current device").size(26),
+            text(t("settings.title.device")).size(26),
             Self::warning_container(phone),
             self.device_specific_container(phone),
-            text("Backup / Restore").size(26),
+            text(t("settings.title.backup")).size(26),
             self.backup_restore_container(phone, apps_view),
         ]
         .width(Length::Fill)
         .spacing(20)
         .into()
+    }
+
+    fn language_container(&self) -> Element<'_, Message, Theme, Renderer> {
+        let selected = LanguageChoice::from_code(&self.general.language);
+        let options = LanguageChoice::ALL
+            .iter()
+            .fold(row![].spacing(10), |row, &choice| {
+                row.push(
+                    radio(
+                        choice.label(),
+                        choice,
+                        Some(selected),
+                        |choice: LanguageChoice| Message::ApplyLanguage(choice.code().to_string()),
+                    )
+                    .size(24),
+                )
+            });
+        container(options)
+            .padding(10)
+            .width(Length::Fill)
+            .height(Length::Shrink)
+            .style(style::Container::Frame)
+            .into()
     }
 
     fn theme_container(&self) -> Element<'_, Message, Theme, Renderer> {
@@ -421,17 +498,14 @@ impl Settings {
 
     fn general_container(&self) -> Element<'_, Message, Theme, Renderer> {
         let expert_mode_checkbox = checkbox(self.general.expert_mode)
-            .label("Allow to uninstall packages marked as \"unsafe\" (I KNOW WHAT I AM DOING)")
+            .label(t("settings.expert.label"))
             .on_toggle(Message::ExpertMode)
             .size(20)
             .style(style::CheckBox::SettingsEnabled);
 
-        let expert_mode_descr =
-            text("Most unsafe packages are known to bootloop the device if removed.")
-                .style(style::Text::Commentary);
+        let expert_mode_descr = text(t("settings.expert.descr")).style(style::Text::Commentary);
 
-        let choose_backup_descr = text("Note: If you have previous backups, you will need to transfer them manually to newly changed backup folder to be able to use Restore functionality")
-            .style(style::Text::Commentary);
+        let choose_backup_descr = text(t("settings.backup_note")).style(style::Text::Commentary);
 
         let choose_backup_btn = button(text("\u{E930}").font(ICONS))
             .padding([5, 10])
@@ -440,9 +514,9 @@ impl Settings {
 
         let choose_backup_row = row![
             choose_backup_btn,
-            "Choose backup folder",
+            t("settings.choose_backup_folder"),
             Space::new().width(Length::Fill).height(Length::Shrink),
-            "Current folder: ",
+            t("settings.current_folder"),
             text(self.general.backup_folder.to_string_lossy())
         ]
         .spacing(10)
@@ -467,8 +541,7 @@ impl Settings {
     fn warning_container(phone: &Phone) -> Element<'static, Message, Theme, Renderer> {
         container(
             row![
-                text("The following settings only affect the currently selected device:")
-                    .style(style::Text::Danger),
+                text(t("settings.device_warning")).style(style::Text::Danger),
                 text(phone.model.clone()),
                 Space::new().width(Length::Fill).height(Length::Shrink),
                 text(phone.adb_id.clone()).style(style::Text::Commentary)
@@ -483,8 +556,7 @@ impl Settings {
 
     fn device_specific_container(&self, phone: &Phone) -> Element<'_, Message, Theme, Renderer> {
         let multi_user_mode_descr = row![
-            text("This will not affect the following protected work profile users: ")
-                .style(style::Text::Commentary),
+            text(t("settings.multi_user_descr")).style(style::Text::Commentary),
             text(
                 phone
                     .user_list
@@ -498,7 +570,7 @@ impl Settings {
         ];
 
         let multi_user_mode_checkbox = checkbox(self.device.multi_user_mode)
-            .label("Affect all the users of the device (not only the selected user)")
+            .label(t("settings.multi_user_checkbox"))
             .on_toggle(Message::MultiUserMode)
             .size(20)
             .style(style::CheckBox::SettingsEnabled);
@@ -509,11 +581,9 @@ impl Settings {
             style::CheckBox::SettingsDisabled
         };
 
-        let disable_mode_descr =
-            text("In many cases, it's better to disable a package instead of uninstalling it")
-                .style(style::Text::Commentary);
+        let disable_mode_descr = text(t("settings.disable_descr")).style(style::Text::Commentary);
 
-        let unavailable_btn = button(text("Unavailable").size(14))
+        let unavailable_btn = button(text(t("settings.unavailable")).size(14))
             .on_press(Message::UrlPressed(PathBuf::from(
                 "https://github.com/Universal-Debloater-Alliance/universal-android-debloater/wiki/FAQ#\
                     why-is-the-disable-mode-setting-not-available-for-my-device",
@@ -522,7 +592,7 @@ impl Settings {
             .style(style::Button::Unavailable);
 
         let disable_mode_checkbox = checkbox(self.device.disable_mode)
-            .label("Clear and disable packages instead of uninstalling them")
+            .label(t("settings.disable_checkbox"))
             .on_toggle(Message::DisableMode)
             .size(20)
             .style(disable_checkbox_style);
@@ -570,40 +640,41 @@ impl Settings {
         )
         .padding(6);
 
-        let backup_btn = button_primary(text("Backup").align_x(alignment::Horizontal::Center))
-            .on_press(Message::BackupDevice)
-            .width(77);
+        let backup_btn =
+            button_primary(text(t("settings.backup")).align_x(alignment::Horizontal::Center))
+                .on_press(Message::BackupDevice)
+                .width(120);
 
         let restore_btn = |enabled| {
             if enabled {
-                button(text("Restore").align_x(alignment::Horizontal::Center))
+                button(text(t("action.restore")).align_x(alignment::Horizontal::Center))
                     .padding([5, 10])
                     .on_press(Message::RestoreDevice)
-                    .width(77)
+                    .width(120)
             } else {
                 button(
-                    text("No backup")
+                    text(t("settings.no_backup"))
                         .align_x(alignment::Horizontal::Center)
                         .align_y(alignment::Vertical::Center),
                 )
                 .padding([5, 10])
-                .width(77)
+                .width(120)
             }
         };
 
         let locate_backup_btn = if self.device.backup.backups.is_empty() {
-            button_primary("Open backup directory")
+            button_primary(t("settings.open_backup_dir"))
         } else {
-            button_primary("Open backup directory").on_press(Message::UrlPressed(
+            button_primary(t("settings.open_backup_dir")).on_press(Message::UrlPressed(
                 self.general.backup_folder.join(phone.adb_id.clone()),
             ))
         };
 
-        let export_btn = button_primary("Export").on_press(Message::ExportPackages);
+        let export_btn = button_primary(t("settings.export")).on_press(Message::ExportPackages);
 
         let backup_row = row![
             backup_btn,
-            "Backup the current state of the phone",
+            t("settings.backup_phone"),
             Space::new().width(Length::Fill).height(Length::Shrink),
             locate_backup_btn,
         ]
@@ -615,7 +686,7 @@ impl Settings {
         } else {
             row![
                 restore_btn(true),
-                "Restore the state of the device",
+                t("settings.restore_device"),
                 Space::new().width(Length::Fill).height(Length::Shrink),
                 text(self.device.backup.backup_state.clone()).style(style::Text::Danger),
                 backup_pick_list,
@@ -626,11 +697,14 @@ impl Settings {
 
         let export_row = row![
             export_btn,
-            "Export uninstalled packages with their description",
+            t("settings.export_packages"),
             Space::new().width(Length::Fill).height(Length::Shrink),
-            text(format!(
-                "Selected: user {}",
-                apps_view.selected_user.unwrap_or_default().id
+            text(t_args(
+                "settings.selected_user",
+                &[(
+                    "id",
+                    &apps_view.selected_user.unwrap_or_default().id.to_string()
+                )]
             )),
         ]
         .spacing(10)
@@ -645,7 +719,7 @@ impl Settings {
     }
 
     fn no_device_container() -> Element<'static, Message, Theme, Renderer> {
-        container(text("No device detected").style(style::Text::Danger))
+        container(text(t("settings.no_device")).style(style::Text::Danger))
             .padding(10)
             .width(Length::Fill)
             .style(style::Container::BorderedFrame)
@@ -655,20 +729,16 @@ impl Settings {
     fn render_export_modal<'a>(
         content: Element<'a, Message, Theme, Renderer>,
     ) -> Element<'a, Message, Theme, Renderer> {
-        let title = container(row![text("Success").size(24)].align_y(Alignment::Center))
+        let title = container(row![text(t("common.success")).size(24)].align_y(Alignment::Center))
             .width(Length::Fill)
             .style(style::Container::Frame)
             .padding([10, 0])
             .center_y(Length::Shrink)
             .center_x(Length::Shrink);
 
-        let text_box = row![
-            text(format!(
-                "Exported uninstalled packages into file.\nFile is exported in same directory where {NAME} is located."
-            ))
-            .width(Length::Fill),
-        ]
-        .padding(20);
+        let text_box =
+            row![text(t_args("settings.exported_modal", &[("name", NAME)])).width(Length::Fill),]
+                .padding(20);
 
         let file_row =
             row![text(generate_backup_name(chrono::Local::now())).style(style::Text::Commentary)]
@@ -676,7 +746,7 @@ impl Settings {
 
         let modal_btn_row = row![
             Space::new().width(Length::Fill).height(Length::Shrink),
-            button(text("Close").width(Length::Shrink))
+            button(text(t("common.close")).width(Length::Shrink))
                 .width(Length::Shrink)
                 .on_press(Message::ModalHide),
             Space::new().width(Length::Fill).height(Length::Shrink),

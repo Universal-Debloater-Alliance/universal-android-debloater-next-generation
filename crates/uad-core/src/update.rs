@@ -1,5 +1,7 @@
 use serde::Deserialize;
 
+use crate::i18n::t;
+
 #[cfg(feature = "self-update")]
 use {
     crate::utils::NAME,
@@ -43,10 +45,10 @@ pub enum SelfUpdateStatus {
 impl std::fmt::Display for SelfUpdateStatus {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let s = match self {
-            Self::Checking => "Checking updates...",
-            Self::Updating => "Updating...",
-            Self::Failed => "Failed to check update!",
-            Self::Done => "Done",
+            Self::Checking => t("enum.update.checking"),
+            Self::Updating => t("enum.update.updating"),
+            Self::Failed => t("enum.update.failed"),
+            Self::Done => t("enum.update.done"),
         };
         write!(f, "{s}")
     }

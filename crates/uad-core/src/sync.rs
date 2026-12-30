@@ -1,5 +1,6 @@
 use crate::{
     adb::{ACommand as AdbCommand, PM_CLEAR_PACK, PackageId},
+    i18n::{t, t_args},
     uad_lists::PackageState,
 };
 use log::{error, info};
@@ -47,7 +48,11 @@ pub struct User {
 
 impl std::fmt::Display for User {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "user {}", self.id)
+        write!(
+            f,
+            "{}",
+            t_args("enum.user", &[("id", &self.id.to_string())])
+        )
     }
 }
 
@@ -90,48 +95,28 @@ pub fn run_adb_shell_action<S: AsRef<str>>(
 fn make_friendly_error_message(error_output: &str, action: &str) -> String {
     // Common Samsung errors
     if error_output.contains("DELETE_FAILED_USER_RESTRICTED") {
-        return format!(
-            "Cannot uninstall: This package is restricted by the device manufacturer (Samsung Knox or similar).\n\
-            Error: {error_output}\n\
-            Tip: Try disabling the package instead, or check device settings for Knox/security restrictions."
-        );
+        return t_args("sync.err_samsung_restricted", &[("error", error_output)]);
     }
 
     if error_output.contains("NOT_INSTALLED_FOR_USER") {
-        return format!(
-            "Package is not installed for the current user.\n\
-            Error: {error_output}\n\
-            Tip: The package may be installed for a different user profile or work profile."
-        );
+        return t_args("sync.err_not_installed_user", &[("error", error_output)]);
     }
 
     // Empty package name error
     if error_output.contains("Shell cannot change component state for null") {
-        return format!(
-            "Invalid package: Empty package name detected.\n\
-            Error: {error_output}\n\
-            Tip: Please refresh the package list and try again."
-        );
+        return t_args("sync.err_empty_package", &[("error", error_output)]);
     }
 
     // Generic permission errors
     if error_output.contains("Permission denied")
         || error_output.contains("INSTALL_FAILED_PERMISSION_MODEL_DOWNGRADE")
     {
-        return format!(
-            "Permission denied: Insufficient privileges to perform this action.\n\
-            Error: {error_output}\n\
-            Tip: This may require root access or the package is protected by the system."
-        );
+        return t_args("sync.err_permission", &[("error", error_output)]);
     }
 
     // Work profile / managed device errors
     if error_output.contains("DELETE_FAILED_DEVICE_POLICY_MANAGER") {
-        return format!(
-            "Cannot modify: Package is managed by device policy (MDM/EMM).\n\
-            Error: {error_output}\n\
-            Tip: Contact your IT administrator if this is a work device."
-        );
+        return t_args("sync.err_managed", &[("error", error_output)]);
     }
 
     // Generic failure with context
@@ -340,24 +325,37 @@ pub fn detect_cross_user_behavior(
                 } else {
                     let user_list = affected_users
                         .iter()
-                        .map(|uid| format!("user {uid}"))
+                        .map(|uid| t_args("enum.user_genitive", &[("id", &uid.to_string())]))
                         .collect::<Vec<_>>()
                         .join(", ");
 
-                    Some(format!(
-                        "Detected cross-user uninstall: package was also uninstalled from {user_list} after uninstalling from user {target_user_id}"
+                    Some(t_args(
+                        "sync.cross_user_uninstall",
+                        &[
+                            ("user_list", &user_list),
+                            ("target_user_id", &target_user_id.to_string()),
+                        ],
                     ))
                 }
             } else {
                 // Case A: Uninstall → Restore (package appears on other users)
                 let user_list = after_states
                     .iter()
-                    .map(|(uid, state)| format!("user {uid} ({state:?})"))
+                    .map(|(uid, state)| {
+                        format!(
+                            "{} ({state})",
+                            t_args("enum.user_genitive", &[("id", &uid.to_string())])
+                        )
+                    })
                     .collect::<Vec<_>>()
                     .join(", ");
 
-                Some(format!(
-                    "Detected cross-user restoration: package exists on {user_list} after uninstalling from user {target_user_id}"
+                Some(t_args(
+                    "sync.cross_user_restore_uninstall",
+                    &[
+                        ("user_list", &user_list),
+                        ("target_user_id", &target_user_id.to_string()),
+                    ],
                 ))
             }
         }
@@ -383,17 +381,27 @@ pub fn detect_cross_user_behavior(
             } else {
                 let user_list = newly_appeared
                     .iter()
-                    .map(|(uid, state)| format!("user {uid} ({state:?})"))
+                    .map(|(uid, state)| {
+                        format!(
+                            "{} ({state})",
+                            t_args("enum.user_genitive", &[("id", &uid.to_string())])
+                        )
+                    })
                     .collect::<Vec<_>>()
                     .join(", ");
 
-                Some(format!(
-                    "Detected cross-user restoration: package exists on {user_list} after {} from user {target_user_id}",
-                    if wanted_state == PackageState::Enabled {
-                        "enabling"
-                    } else {
-                        "disabling"
-                    }
+                let verb = if wanted_state == PackageState::Enabled {
+                    t("sync.word_enabling")
+                } else {
+                    t("sync.word_disabling")
+                };
+                Some(t_args(
+                    "sync.cross_user_restore_after",
+                    &[
+                        ("user_list", &user_list),
+                        ("verb", verb),
+                        ("target_user_id", &target_user_id.to_string()),
+                    ],
                 ))
             }
         }
@@ -589,7 +597,7 @@ fn package_with_state(package: &CorePackage, state: PackageState) -> CorePackage
 /// Executes the first available command and returns the result.
 fn execute_first_command(commands: &[String], phone: &Phone) -> Result<(), String> {
     if commands.is_empty() {
-        return Err("No command available".to_string());
+        return Err(t("sync.no_command").to_string());
     }
     AdbCommand::new()
         .shell(&phone.adb_id)
@@ -612,8 +620,8 @@ pub fn attempt_fallback(
             let pkg = package_with_state(package, PackageState::Enabled);
             let commands = apply_pkg_state_commands(&pkg, PackageState::Disabled, user, phone);
             execute_first_command(&commands, phone)
-                .map(|()| "disabled package instead of uninstalling".to_string())
-                .map_err(|e| format!("Failed to disable package: {e}"))
+                .map(|()| t("sync.fallback_disabled_instead").to_string())
+                .map_err(|e| t_args("sync.fallback_disable_failed", &[("e", &e)]))
         }
 
         // Case 2: Tried to disable but package re-enabled itself -> try uninstall
@@ -621,14 +629,14 @@ pub fn attempt_fallback(
             let pkg = package_with_state(package, PackageState::Enabled);
             let commands = apply_pkg_state_commands(&pkg, PackageState::Uninstalled, user, phone);
             execute_first_command(&commands, phone)
-                .map_err(|e| format!("Failed to uninstall: {e}"))?;
+                .map_err(|e| t_args("sync.fallback_uninstall_failed", &[("e", &e)]))?;
 
             // Verify the package was actually uninstalled
             match verify_package_state(&package.name, &phone.adb_id, Some(user.id)) {
                 Some(PackageState::Uninstalled) | None => {
-                    Ok("uninstalled package instead of disabling".to_string())
+                    Ok(t("sync.fallback_uninstalled_instead").to_string())
                 }
-                _ => Err("Package still exists after uninstall attempt".to_string()),
+                _ => Err(t("sync.fallback_uninstall_still_exists").to_string()),
             }
         }
 
@@ -638,7 +646,7 @@ pub fn attempt_fallback(
             let uninstall_cmds =
                 apply_pkg_state_commands(&pkg, PackageState::Uninstalled, user, phone);
             execute_first_command(&uninstall_cmds, phone)
-                .map_err(|e| format!("Failed to uninstall for reinstall: {e}"))?;
+                .map_err(|e| t_args("sync.fallback_uninstall_reinstall_failed", &[("e", &e)]))?;
 
             // Now try to reinstall/enable
             let pkg_uninstalled = package_with_state(package, PackageState::Uninstalled);
@@ -646,17 +654,22 @@ pub fn attempt_fallback(
                 apply_pkg_state_commands(&pkg_uninstalled, PackageState::Enabled, user, phone);
 
             if enable_cmds.is_empty() {
-                return Ok("uninstalled package but couldn't reinstall".to_string());
+                return Ok(t("sync.fallback_uninstalled_no_reinstall").to_string());
             }
 
             execute_first_command(&enable_cmds, phone)
-                .map(|()| "uninstalled and reinstalled package to enable it".to_string())
-                .map_err(|e| format!("Failed to reinstall package: {e}"))
+                .map(|()| t("sync.fallback_reinstalled_to_enable").to_string())
+                .map_err(|e| t_args("sync.fallback_reinstall_failed", &[("e", &e)]))
         }
 
         // Other cases - no fallback available
-        _ => Err(format!(
-            "No fallback available for wanted state {wanted_state:?} and actual state {actual_state:?}"
-        )),
+        _ => {
+            let wanted = wanted_state.to_string();
+            let actual = actual_state.to_string();
+            Err(t_args(
+                "sync.fallback_none",
+                &[("wanted", &wanted), ("actual", &actual)],
+            ))
+        }
     }
 }

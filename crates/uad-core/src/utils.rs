@@ -2,6 +2,7 @@
 
 use crate::{
     adb::{ACommand as AdbCommand, PmListPacksFlag},
+    i18n::t_args,
     sync::{CorePackage, User},
     uad_lists::{PackageHashMap, PackageState, Removal, UadList},
 };
@@ -182,12 +183,21 @@ pub fn format_diff_time_from_now(date: DateTime<Utc>) -> String {
     let last_update = now - date;
     if last_update.num_days() == 0 {
         if last_update.num_hours() == 0 {
-            last_update.num_minutes().to_string() + " min(s) ago"
+            t_args(
+                "utils.minutes_ago",
+                &[("n", &last_update.num_minutes().to_string())],
+            )
         } else {
-            last_update.num_hours().to_string() + " hour(s) ago"
+            t_args(
+                "utils.hours_ago",
+                &[("n", &last_update.num_hours().to_string())],
+            )
         }
     } else {
-        last_update.num_days().to_string() + " day(s) ago"
+        t_args(
+            "utils.days_ago",
+            &[("n", &last_update.num_days().to_string())],
+        )
     }
 }
 

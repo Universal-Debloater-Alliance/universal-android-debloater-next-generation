@@ -5,6 +5,7 @@ pub use crate::views::list::{List as AppsView, LoadingState as ListLoadingState}
 use crate::{gui::Message, style, widgets::text};
 use iced::widget::{Space, button, container, pick_list, row, tooltip};
 use iced::{Alignment, Element, Font, Length, Renderer, alignment, font};
+use uad_core::i18n::{t, t_args};
 pub use uad_core::sync::Phone;
 use uad_core::update::{SelfUpdateState, SelfUpdateStatus};
 /// resources/assets/icons.ttf, loaded in [`crate::gui::UadGui`]
@@ -33,17 +34,17 @@ pub fn nav_menu<'a>(
 
     let apps_refresh_tooltip = tooltip(
         apps_refresh_btn,
-        "Refresh apps (Ctrl+Shift+5)",
+        t("app.refresh_tooltip"),
         tooltip::Position::Bottom,
     )
     .style(style::Container::Tooltip)
     .gap(4);
 
-    let reboot_btn = button_primary("Reboot").on_press(Message::RebootButtonPressed);
+    let reboot_btn = button_primary(t("app.reboot")).on_press(Message::RebootButtonPressed);
 
     let reboot_btn = tooltip(
         reboot_btn,
-        "Reboot device (Ctrl+Shift+R)",
+        t("app.reboot_tooltip"),
         tooltip::Position::Bottom,
     )
     .style(style::Container::Tooltip)
@@ -51,21 +52,25 @@ pub fn nav_menu<'a>(
 
     let uad_version_text = if let Some(r) = &self_update_state.latest_release {
         match self_update_state.status {
-            SelfUpdateStatus::Failed => text(format!("Failed to update to {}", r.tag_name)),
+            SelfUpdateStatus::Failed => {
+                text(t_args("app.update_failed_to", &[("tag", &r.tag_name)]))
+            }
             SelfUpdateStatus::Checking => text(SelfUpdateStatus::Checking.to_string()),
-            SelfUpdateStatus::Done => text(format!(
-                "Update available: {} -> {}",
-                env!("CARGO_PKG_VERSION"),
-                r.tag_name
+            SelfUpdateStatus::Done => text(t_args(
+                "app.update_available",
+                &[
+                    ("current", env!("CARGO_PKG_VERSION")),
+                    ("next", &r.tag_name),
+                ],
             )),
-            SelfUpdateStatus::Updating => text("Updating please wait..."),
+            SelfUpdateStatus::Updating => text(t("app.updating_wait")),
         }
     } else {
         text(format!("v{}", env!("CARGO_PKG_VERSION")))
     };
 
     let update_btn = if self_update_state.latest_release.is_some() {
-        button("Update")
+        button(t("app.update"))
             .on_press(Message::AboutAction(AboutMessage::DoSelfUpdate))
             .padding([5, 10])
             .style(style::Button::SelfUpdate)
@@ -73,13 +78,13 @@ pub fn nav_menu<'a>(
         button("").height(0).width(0).style(style::Button::Hidden)
     };
 
-    let apps_btn = button_primary("Apps").on_press(Message::AppsPress);
+    let apps_btn = button_primary(t("app.apps")).on_press(Message::AppsPress);
 
     let apps_btn = tooltip(apps_btn, "(Ctrl+Shift+A)", tooltip::Position::Bottom)
         .style(style::Container::Tooltip)
         .gap(4);
 
-    let about_btn = button_primary("About").on_press(Message::AboutPressed);
+    let about_btn = button_primary(t("app.about")).on_press(Message::AboutPressed);
 
     let about_btn = tooltip(about_btn, "(Ctrl+Shift+I)", tooltip::Position::Bottom)
         .style(style::Container::Tooltip)
@@ -98,8 +103,8 @@ pub fn nav_menu<'a>(
         .gap(4);
 
     let device_list_text = match apps_view.loading_state {
-        ListLoadingState::FindingPhones => text("Finding connected devices..."),
-        _ => text("No devices/emulators found"),
+        ListLoadingState::FindingPhones => text(t("common.finding_devices")),
+        _ => text(t("common.no_devices")),
     };
 
     let row = match selected_device {

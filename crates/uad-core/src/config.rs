@@ -21,6 +21,9 @@ pub struct Config {
 pub struct GeneralSettings {
     pub theme: String,
     pub expert_mode: bool,
+    /// Language code ("en", "ru") or an empty string to follow the system.
+    #[serde(default)]
+    pub language: String,
     pub backup_folder: PathBuf,
 }
 
@@ -48,6 +51,7 @@ impl Default for GeneralSettings {
         Self {
             theme: DEFAULT_THEME.to_string(),
             expert_mode: false,
+            language: String::new(),
             backup_folder: CACHE_DIR.join("backups"),
         }
     }
@@ -172,6 +176,7 @@ multi_user_mode = false
         let general = GeneralSettings {
             theme: "Light".to_string(),
             expert_mode: true,
+            language: "ru".to_string(),
             backup_folder: dir.path().join("backups"),
         };
         config.save_device_settings_to_path(device, general, &path);
@@ -183,6 +188,7 @@ multi_user_mode = false
         assert!(saved.devices[0].multi_user_mode);
         assert_eq!(saved.general.theme, "Light");
         assert!(saved.general.expert_mode);
+        assert_eq!(saved.general.language, "ru");
         assert_eq!(saved.general.backup_folder, dir.path().join("backups"));
     }
 
