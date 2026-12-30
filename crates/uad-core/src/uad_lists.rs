@@ -1,4 +1,5 @@
 use crate::CACHE_DIR;
+use crate::i18n::{t, t_args};
 use crate::utils::{format_diff_time_from_now, last_modified_date};
 use log::warn;
 use retry::{OperationResult, delay::Fixed, retry};
@@ -52,11 +53,14 @@ pub enum UadListState {
 
 impl std::fmt::Display for UadListState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let date = last_modified_date(CACHE_DIR.join(LIST_FNAME));
         let s = match self {
-            Self::Downloading => "Checking updates...".to_string(),
-            Self::Done => format!("Done (last was {})", format_diff_time_from_now(date)),
-            Self::Failed => "Failed to check update!".to_string(),
+            Self::Downloading => t("enum.list_state.downloading").to_string(),
+            Self::Done => {
+                let date = last_modified_date(CACHE_DIR.join(LIST_FNAME));
+                let when = format_diff_time_from_now(date);
+                t_args("enum.list_state.done", &[("when", &when)])
+            }
+            Self::Failed => t("enum.list_state.failed").to_string(),
         };
         write!(f, "{s}")
     }
@@ -91,7 +95,16 @@ impl UadList {
 
 impl std::fmt::Display for UadList {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
+        f.write_str(match self {
+            Self::All => t("enum.list.all"),
+            Self::Aosp => t("enum.list.aosp"),
+            Self::Carrier => t("enum.list.carrier"),
+            Self::Google => t("enum.list.google"),
+            Self::Misc => t("enum.list.misc"),
+            Self::Oem => t("enum.list.oem"),
+            Self::Pending => t("enum.list.pending"),
+            Self::Unlisted => t("enum.list.unlisted"),
+        })
     }
 }
 
@@ -116,16 +129,12 @@ impl PackageState {
 
 impl std::fmt::Display for PackageState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}",
-            match self {
-                Self::All => "All states",
-                Self::Enabled => "Enabled",
-                Self::Uninstalled => "Uninstalled",
-                Self::Disabled => "Disabled",
-            }
-        )
+        f.write_str(match self {
+            Self::All => t("enum.state.all"),
+            Self::Enabled => t("enum.state.enabled"),
+            Self::Uninstalled => t("enum.state.uninstalled"),
+            Self::Disabled => t("enum.state.disabled"),
+        })
     }
 }
 
@@ -193,7 +202,14 @@ impl Removal {
 
 impl std::fmt::Display for Removal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
+        f.write_str(match self {
+            Self::All => t("enum.removal.all"),
+            Self::Recommended => t("enum.removal.recommended"),
+            Self::Advanced => t("enum.removal.advanced"),
+            Self::Expert => t("enum.removal.expert"),
+            Self::Unsafe => t("enum.removal.unsafe"),
+            Self::Unlisted => t("enum.removal.unlisted"),
+        })
     }
 }
 

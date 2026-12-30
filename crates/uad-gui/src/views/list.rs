@@ -5,6 +5,7 @@ use crate::widgets::navigation_menu::ICONS;
 use log::{error, info, warn};
 use std::path::PathBuf;
 use uad_core::config::DeviceSettings;
+use uad_core::i18n::{t, t_args};
 use uad_core::sync::{AdbError, Phone, User, apply_pkg_state_commands};
 use uad_core::uad_lists::{
     Opposite, PackageHashMap, PackageState, Removal, UadList, UadListState, load_debloat_lists,
@@ -207,17 +208,17 @@ impl List {
     ) -> Element<'_, Message, Theme, Renderer> {
         match &self.loading_state {
             LoadingState::DownloadingList => waiting_view(
-                &format!("Downloading latest {NAME} lists from GitHub. Please wait..."),
-                Some(button("No internet?").on_press(Message::LoadUadList(false))),
+                &t_args("list.downloading", &[("name", NAME)]),
+                Some(button(t("list.no_internet")).on_press(Message::LoadUadList(false))),
                 style::Text::Default,
             ),
             LoadingState::FindingPhones => {
                 if self.is_adb_satisfied {
-                    waiting_view("Finding connected devices...", None, style::Text::Default)
+                    waiting_view(t("common.finding_devices"), None, style::Text::Default)
                 } else {
                     waiting_view(
-                        "ADB is not installed on your system, install ADB and relaunch application.",
-                        Some(button("Read on how to get started.")
+                        t("list.adb_missing"),
+                        Some(button(t("list.how_to_start"))
                     .on_press(Message::GoToUrl(PathBuf::from(
                         "https://github.com/Universal-Debloater-Alliance/universal-android-debloater-next-generation/wiki/Getting-started",
                     )))),
@@ -225,32 +226,30 @@ impl List {
                     )
                 }
             }
-            LoadingState::LoadingPackages => waiting_view(
-                "Pulling packages from the device. Please wait...",
-                None,
-                style::Text::Default,
-            ),
+            LoadingState::LoadingPackages => {
+                waiting_view(t("list.loading_packages"), None, style::Text::Default)
+            }
             LoadingState::UpdatingUad => waiting_view(
-                &format!("Updating {NAME}. Please wait..."),
+                &t_args("list.updating", &[("name", NAME)]),
                 None,
                 style::Text::Default,
             ),
             LoadingState::RestoringDevice(device) => waiting_view(
-                &format!("Restoring device: {device}"),
+                &t_args("list.restoring_device", &[("device", device)]),
                 None,
                 style::Text::Default,
             ),
             LoadingState::Ready => self.ready_view(settings, selected_device),
             LoadingState::FailedToUpdate => waiting_view(
-                "Failed to download update",
-                Some(button("Go back").on_press(Message::LoadUadList(false))),
+                t("list.update_failed"),
+                Some(button(t("list.go_back")).on_press(Message::LoadUadList(false))),
                 style::Text::Danger,
             ),
         }
     }
 
     fn control_panel(&self, selected_device: &Phone) -> Element<'_, Message, Theme, Renderer> {
-        let search_packages = text_input("Search packages...", &self.input_value)
+        let search_packages = text_input(t("list.search_placeholder"), &self.input_value)
             .width(Length::Fill)
             .on_input(Message::SearchInputChanged)
             .padding([5, 10]);
@@ -265,9 +264,9 @@ impl List {
             tooltip(
                 select_all_checkbox,
                 if self.all_selected {
-                    "Deselect all"
+                    t("list.deselect_all")
                 } else {
-                    "Select all"
+                    t("list.select_all")
                 },
                 tooltip::Position::Top,
             )
@@ -281,24 +280,24 @@ impl List {
             self.selected_user,
             Message::UserSelected,
         )
-        .width(85);
+        .width(150);
 
         let list_picklist =
-            pick_list(UadList::ALL, self.selected_list, Message::ListSelected).width(96);
+            pick_list(UadList::ALL, self.selected_list, Message::ListSelected).width(124);
 
         let package_state_picklist = pick_list(
             PackageState::ALL,
             self.selected_package_state,
             Message::PackageStateSelected,
         )
-        .width(120);
+        .width(150);
 
         let removal_picklist = pick_list(
             Removal::ALL,
             self.selected_removal,
             Message::RemovalSelected,
         )
-        .width(150);
+        .width(170);
 
         row![
             col_sel_all,
@@ -355,9 +354,9 @@ impl List {
             .style(style::Container::Frame);
 
         let review_selection = {
-            let tmp_widget = text(format!(
-                "Review selection ({})",
-                self.selected_packages.len()
+            let tmp_widget = text(t_args(
+                "list.review_selection",
+                &[("count", &self.selected_packages.len().to_string())],
             ));
             if self.selected_packages.is_empty() {
                 button(tmp_widget).padding([5, 10])
@@ -366,9 +365,9 @@ impl List {
             }
         };
 
-        let mut export_selection = button(text(format!(
-            "Export current selection ({})",
-            self.selected_packages.len()
+        let mut export_selection = button(text(t_args(
+            "list.export_selection",
+            &[("count", &self.selected_packages.len().to_string())],
         )))
         .padding([5, 10]);
         if !self.selected_packages.is_empty() {
@@ -389,19 +388,20 @@ impl List {
         .align_y(Alignment::Center);
 
         let unavailable = container(
-                    column![
-                        text("ADB is not authorized to access this user!").size(20)
-                            .style(style::Text::Danger),
-                        text("The most likely reason is that it is the user of your work profile (also called Secure Folder on Samsung devices). There's really no solution, other than completely disabling your work profile in your device settings.")
-                            .style(style::Text::Commentary)
-                            .align_x(alignment::Horizontal::Center),
-                    ]
-                    .spacing(6)
-                    .align_x(Alignment::Center)
-                )
-                .padding(10)
-                .center_x(Length::Shrink)
-                .style(style::Container::BorderedFrame);
+            column![
+                text(t("list.no_adb_access_title"))
+                    .size(20)
+                    .style(style::Text::Danger),
+                text(t("list.no_adb_access_body"))
+                    .style(style::Text::Commentary)
+                    .align_x(alignment::Horizontal::Center),
+            ]
+            .spacing(6)
+            .align_x(Alignment::Center),
+        )
+        .padding(10)
+        .center_x(Length::Shrink)
+        .style(style::Container::BorderedFrame);
 
         let control_panel = self.control_panel(selected_device);
 
@@ -418,11 +418,11 @@ impl List {
 
                 container(
                     column![
-                        text("Fallback Actions Performed:").style(style::Text::Default),
+                        text(t("list.fallback_heading")).style(style::Text::Default),
                         column(notification_texts).spacing(4),
                         row![
                             Space::new().width(Length::Fill).height(Length::Shrink),
-                            button(text("Dismiss"))
+                            button(text(t("common.dismiss")))
                                 .on_press(Message::DismissFallbackNotifications)
                                 .style(style::Button::Primary)
                                 .padding([4, 10]),
@@ -479,22 +479,23 @@ impl List {
         }
 
         if self.export_modal {
-            let title = container(row![text("Success").size(24)].align_y(Alignment::Center))
-                .width(Length::Fill)
-                .style(style::Container::Frame)
-                .padding([10, 0])
-                .center_y(Length::Shrink)
-                .center_x(Length::Shrink);
+            let title =
+                container(row![text(t("common.success")).size(24)].align_y(Alignment::Center))
+                    .width(Length::Fill)
+                    .style(style::Container::Frame)
+                    .padding([10, 0])
+                    .center_y(Length::Shrink)
+                    .center_x(Length::Shrink);
 
-            let text_box = row![
-                text(format!("Exported current selection into file.\nFile is exported in same directory where {NAME} is located.")).width(Length::Fill),
-            ].padding(20);
+            let text_box =
+                row![text(t_args("list.exported_modal", &[("name", NAME)])).width(Length::Fill),]
+                    .padding(20);
 
             let file_row = row![text(EXPORT_FILE_NAME).style(style::Text::Commentary)].padding(20);
 
             let modal_btn_row = row![
                 Space::new().width(Length::Fill).height(Length::Shrink),
-                button(text("Close").width(Length::Shrink))
+                button(text(t("common.close")).width(Length::Shrink))
                     .width(Length::Shrink)
                     .on_press(Message::ModalHide),
                 Space::new().width(Length::Fill).height(Length::Shrink),
@@ -556,7 +557,7 @@ impl List {
         );
 
         let title_ctn =
-            container(row![text("Review your selection").size(24)].align_y(Alignment::Center))
+            container(row![text(t("list.review_title")).size(24)].align_y(Alignment::Center))
                 .width(Length::Fill)
                 .style(style::Container::Frame)
                 .padding([10, 0])
@@ -570,17 +571,14 @@ impl List {
 
         let explaination_ctn = container(
             row![
-                text("The action for the selected user will be applied to all other users")
-                    .style(style::Text::Danger),
+                text(t("list.cross_user_warning")).style(style::Text::Danger),
                 tooltip(
                     text("\u{EA0C}")
                         .font(ICONS)
                         .width(22)
                         .align_x(alignment::Horizontal::Center)
                         .style(style::Text::Commentary),
-                    "Let's say you choose user 0. If a selected package on user 0\n\
-                        is set to be uninstalled and if this same package is disabled on user 10,\n\
-                        then the package on both users will be uninstalled.",
+                    t("list.cross_user_tooltip"),
                     tooltip::Position::Top,
                 )
                 .gap(20)
@@ -594,9 +592,9 @@ impl List {
         .style(style::Container::BorderedFrame);
 
         let modal_btn_row = row![
-            button(text("Cancel")).on_press(Message::ModalHide),
+            button(text(t("common.cancel"))).on_press(Message::ModalHide),
             Space::new().width(Length::Fill),
-            button(text("Apply")).on_press(Message::ModalValidate),
+            button(text(t("common.apply"))).on_press(Message::ModalValidate),
         ]
         .padding(iced::Padding {
             top: 0.0,
@@ -654,18 +652,21 @@ impl List {
                                                 {
                                                     PackageState::Enabled =>
                                                         if settings.device.disable_mode {
-                                                            text("Disable")
+                                                            text(t("action.disable"))
                                                                 .style(style::Text::Danger)
                                                         } else {
-                                                            text("Uninstall")
+                                                            text(t("action.uninstall"))
                                                                 .style(style::Text::Danger)
                                                         },
                                                     PackageState::Disabled =>
-                                                        text("Enable").style(style::Text::Ok),
+                                                        text(t("action.enable"))
+                                                            .style(style::Text::Ok),
                                                     PackageState::Uninstalled =>
-                                                        text("Restore").style(style::Text::Ok),
-                                                    PackageState::All => text("Impossible")
-                                                        .style(style::Text::Danger),
+                                                        text(t("action.restore"))
+                                                            .style(style::Text::Ok),
+                                                    PackageState::All =>
+                                                        text(t("action.impossible"))
+                                                            .style(style::Text::Danger),
                                                 },]
                                                 .width(70),
                                             ]
@@ -675,7 +676,7 @@ impl List {
                                     },
                                 )
                         } else {
-                            column![text("No packages selected for this user")]
+                            column![text(t("list.no_packages_for_user"))]
                                 .align_x(Alignment::Center)
                                 .width(Length::Fill)
                         },
@@ -843,7 +844,8 @@ impl List {
             self.loading_state =
                 LoadingState::RestoringDevice(self.phone_packages[i_user][p.index].name.clone());
         } else {
-            self.loading_state = LoadingState::RestoringDevice("Error [TODO]".to_string());
+            self.loading_state =
+                LoadingState::RestoringDevice(t("list.restoring_error").to_string());
         }
         Task::none()
     }
@@ -1080,10 +1082,9 @@ impl List {
                                     &before_cross_user_states,
                                 )
                                 .map(|notification| {
-                                    format!(
-                                        "Cross-User Behavior Detected:\n\n{notification}\n\n\
-                                        This is unusual behavior that may be specific to your device manufacturer (OEM). \
-                                        The package state has been successfully changed on the target user."
+                                    t_args(
+                                        "list.cross_user_detected",
+                                        &[("notification", notification.as_str())],
                                     )
                                 });
 
@@ -1116,32 +1117,51 @@ impl List {
                                 );
 
                                 let state_description = match actual_state_opt {
-                                    Some(PackageState::Uninstalled) => "remains uninstalled",
-                                    Some(PackageState::Disabled) => "was disabled",
-                                    Some(PackageState::Enabled) => "was enabled",
-                                    Some(PackageState::All) => {
-                                        "unexpected state (error determining state)"
+                                    Some(PackageState::Uninstalled) => {
+                                        t("list.fallback_state_uninstalled")
                                     }
-                                    None => "does not exist on device",
+                                    Some(PackageState::Disabled) => {
+                                        t("list.fallback_state_disabled")
+                                    }
+                                    Some(PackageState::Enabled) => t("list.fallback_state_enabled"),
+                                    Some(PackageState::All) => t("list.fallback_state_unexpected"),
+                                    None => t("list.fallback_state_missing"),
                                 };
 
                                 let (notification, new_state) = match fallback_result {
-                                    Ok(fallback_action) => (
-                                        Some(format!(
-                                            "Package '{pkg_name}' was {} but {} instead. Fallback: {fallback_action}",
-                                            match wanted_state {
-                                                PackageState::Uninstalled => "uninstalled",
-                                                PackageState::Disabled => "disabled",
-                                                PackageState::Enabled => "enabled",
-                                                PackageState::All => "modified",
-                                            },
-                                            state_description
-                                        )),
-                                        actual_state,
-                                    ),
+                                    Ok(fallback_action) => {
+                                        let wanted = match wanted_state {
+                                            PackageState::Uninstalled => {
+                                                t("list.fallback_wanted_uninstalled")
+                                            }
+                                            PackageState::Disabled => {
+                                                t("list.fallback_wanted_disabled")
+                                            }
+                                            PackageState::Enabled => {
+                                                t("list.fallback_wanted_enabled")
+                                            }
+                                            PackageState::All => t("list.fallback_wanted_modified"),
+                                        };
+                                        (
+                                            Some(t_args(
+                                                "list.fallback_notification",
+                                                &[
+                                                    ("pkg_name", pkg_name.as_str()),
+                                                    ("wanted", wanted),
+                                                    ("actual", state_description),
+                                                    ("fallback_action", fallback_action.as_str()),
+                                                ],
+                                            )),
+                                            actual_state,
+                                        )
+                                    }
                                     Err(err) => (
-                                        Some(format!(
-                                            "Package '{pkg_name}' verification failed: {err}"
+                                        Some(t_args(
+                                            "list.fallback_verification_failed",
+                                            &[
+                                                ("pkg_name", pkg_name.as_str()),
+                                                ("err", err.as_str()),
+                                            ],
                                         )),
                                         current_state, // no change if fallback failed
                                     ),
@@ -1265,8 +1285,9 @@ impl List {
                                                 i_user,
                                                 index,
                                                 new_state: actual_state,
-                                                notification: Some(format!(
-                                                    "Attempted recovery for {pkg_name}"
+                                                notification: Some(t_args(
+                                                    "list.recovery_attempted",
+                                                    &[("pkg_name", pkg_name.as_str())],
                                                 )),
                                                 error_modal: None,
                                             }
@@ -1382,21 +1403,20 @@ fn error_view<'a>(
     content: Column<'a, Message, Theme, Renderer>,
     copy_confirmation: bool,
 ) -> Modal<'a, Message, Theme, Renderer> {
-    let title_ctn = container(
-        row![text("Failed to perform ADB operation").size(24)].align_y(Alignment::Center),
-    )
-    .width(Length::Fill)
-    .style(style::Container::Frame)
-    .padding([10, 0])
-    .center_y(Length::Shrink)
-    .center_x(Length::Shrink);
+    let title_ctn =
+        container(row![text(t("list.error_title")).size(24)].align_y(Alignment::Center))
+            .width(Length::Fill)
+            .style(style::Container::Frame)
+            .padding([10, 0])
+            .center_y(Length::Shrink)
+            .center_x(Length::Shrink);
 
     let modal_btn_row = row![
         button(
             text(if copy_confirmation {
-                "Copied!"
+                t("list.copied")
             } else {
-                "Copy error"
+                t("list.copy_error")
             })
             .width(Length::Fill)
             .align_x(alignment::Horizontal::Center),
@@ -1409,7 +1429,7 @@ fn error_view<'a>(
         })
         .style(style::Button::Primary),
         button(
-            text("Close")
+            text(t("common.close"))
                 .width(Length::Fill)
                 .align_x(alignment::Horizontal::Center),
         )
@@ -1555,9 +1575,9 @@ fn recap<'a>(settings: &Settings, recap: &SummaryEntry) -> Element<'a, Message, 
             rule::vertical(5),
             row![
                 if settings.device.disable_mode {
-                    text("Disable").style(style::Text::Danger)
+                    text(t("action.disable")).style(style::Text::Danger)
                 } else {
-                    text("Uninstall").style(style::Text::Danger)
+                    text(t("action.uninstall")).style(style::Text::Danger)
                 },
                 Space::new().width(Length::Fill),
                 text(recap.discard.to_string()).style(style::Text::Danger)
@@ -1566,9 +1586,9 @@ fn recap<'a>(settings: &Settings, recap: &SummaryEntry) -> Element<'a, Message, 
             rule::vertical(5),
             row![
                 if settings.device.disable_mode {
-                    text("Enable").style(style::Text::Ok)
+                    text(t("action.enable")).style(style::Text::Ok)
                 } else {
-                    text("Restore").style(style::Text::Ok)
+                    text(t("action.restore")).style(style::Text::Ok)
                 },
                 Space::new().width(Length::Fill),
                 text(recap.restore.to_string()).style(style::Text::Ok)

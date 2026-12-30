@@ -7,6 +7,7 @@ use log::error;
 use std::path::PathBuf;
 use uad_core::CACHE_DIR;
 use uad_core::adb;
+use uad_core::i18n::{t, t_args};
 use uad_core::uad_lists::LIST_FNAME;
 use uad_core::utils::{FULL_NAME, NAME, last_modified_date, open_url};
 
@@ -35,12 +36,17 @@ impl About {
         // other events are handled by UadGui update()
     }
     #[allow(
+        clippy::too_many_lines,
+        reason = "About view composes all sections inline"
+    )]
+    #[allow(
         clippy::unused_self,
         reason = "Trait-like shape required by GUI architecture"
     )]
     pub fn view(&self, update_state: &UpdateState) -> Element<'_, Message, Theme, Renderer> {
-        let about_text = text(format!(
-            "{FULL_NAME} ({NAME}) is a free and open-source community project \naiming at simplifying the removal of pre-installed apps on any Android device."
+        let about_text = text(t_args(
+            "about.description",
+            &[("full_name", FULL_NAME), ("name", NAME)],
         ));
 
         let descr_container = container(about_text)
@@ -49,17 +55,24 @@ impl About {
             .style(style::Container::Frame);
 
         let date = last_modified_date(CACHE_DIR.join(LIST_FNAME));
-        let uad_list_text =
-            text(format!("{NAME} package list: v{}", date.format("%Y%m%d"))).width(250);
+        let list_version = date.format("%Y%m%d").to_string();
+        let uad_list_text = text(t_args(
+            "about.package_list",
+            &[("name", NAME), ("version", &list_version)],
+        ))
+        .width(250);
         let last_update_text = text(update_state.uad_list.to_string());
-        let uad_lists_btn = button_primary("Update").on_press(Message::UpdateUadLists);
+        let uad_lists_btn = button_primary(t("app.update")).on_press(Message::UpdateUadLists);
 
         #[cfg(feature = "self-update")]
         let self_update_row = {
-            let self_update_btn = button_primary("Update").on_press(Message::DoSelfUpdate);
+            let self_update_btn = button_primary(t("app.update")).on_press(Message::DoSelfUpdate);
 
-            let uad_version_text =
-                text(format!("{NAME} version: v{}", env!("CARGO_PKG_VERSION"))).width(250);
+            let uad_version_text = text(t_args(
+                "about.version",
+                &[("name", NAME), ("version", env!("CARGO_PKG_VERSION"))],
+            ))
+            .width(250);
 
             let self_update_text = update_state
                 .self_update
@@ -68,7 +81,7 @@ impl About {
                 .map_or_else(
                     || {
                         if update_state.self_update.status == SelfUpdateStatus::Done {
-                            "(No update available)".to_string()
+                            t("about.no_update").to_string()
                         } else {
                             update_state.self_update.status.to_string()
                         }
@@ -77,7 +90,7 @@ impl About {
                         if update_state.self_update.status == SelfUpdateStatus::Updating {
                             update_state.self_update.status.to_string()
                         } else {
-                            format!("({} available)", r.tag_name)
+                            t_args("about.update_available", &[("tag", &r.tag_name)])
                         }
                     },
                 );
@@ -116,7 +129,7 @@ impl About {
                 .to_string(),
             Err(e) => {
                 error!("{e}");
-                "Couldn't fetch ADB version. Is it installed?".into()
+                t("about.adb_version_error").into()
                 // satisfy `match` by inferring the type of the `Ok` arm
             }
         })
@@ -137,21 +150,22 @@ impl About {
             .style(style::Container::Frame);
 
         let website_btn =
-            button_primary("GitHub page").on_press(Message::UrlPressed(PathBuf::from(
+            button_primary(t("about.github")).on_press(Message::UrlPressed(PathBuf::from(
                 "https://github.com/Universal-Debloater-Alliance/universal-android-debloater",
             )));
 
-        let issue_btn = button_primary("Have an issue?")
+        let issue_btn = button_primary(t("about.issue"))
             .on_press(Message::UrlPressed(PathBuf::from(
             "https://github.com/Universal-Debloater-Alliance/universal-android-debloater/issues",
         )));
 
-        let log_btn = button_primary("Locate the logfiles")
-            .on_press(Message::UrlPressed(CACHE_DIR.to_path_buf()));
+        let log_btn =
+            button_primary(t("about.logs")).on_press(Message::UrlPressed(CACHE_DIR.to_path_buf()));
 
-        let wiki_btn = button_primary("Wiki").on_press(Message::UrlPressed(PathBuf::from(
-            "https://github.com/Universal-Debloater-Alliance/universal-android-debloater/wiki",
-        )));
+        let wiki_btn =
+            button_primary(t("about.wiki")).on_press(Message::UrlPressed(PathBuf::from(
+                "https://github.com/Universal-Debloater-Alliance/universal-android-debloater/wiki",
+            )));
 
         let row = row![website_btn, wiki_btn, issue_btn, log_btn,].spacing(20);
 

@@ -9,6 +9,7 @@
 
 pub mod adb;
 pub mod config;
+pub mod i18n;
 pub mod save;
 pub mod sync;
 pub mod uad_lists;

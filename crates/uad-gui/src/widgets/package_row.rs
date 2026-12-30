@@ -3,6 +3,7 @@ use crate::theme::Theme;
 use crate::views::settings::Settings;
 use crate::widgets::text;
 use log::warn;
+use uad_core::i18n::t;
 use uad_core::sync::{CorePackage, Phone};
 use uad_core::uad_lists::{PackageState, Removal, UadList};
 
@@ -72,22 +73,22 @@ impl PackageRow {
         match self.state {
             PackageState::Enabled => {
                 action_text = if settings.device.disable_mode {
-                    "Disable"
+                    t("action.disable")
                 } else {
-                    "Uninstall"
+                    t("action.uninstall")
                 };
                 button_style = style::Button::UninstallPackage;
             }
             PackageState::Disabled => {
-                action_text = "Enable";
+                action_text = t("action.enable");
                 button_style = style::Button::RestorePackage;
             }
             PackageState::Uninstalled => {
-                action_text = "Restore";
+                action_text = t("action.restore");
                 button_style = style::Button::RestorePackage;
             }
             PackageState::All => {
-                action_text = "Error";
+                action_text = t("action.error");
                 button_style = style::Button::RestorePackage;
                 warn!("Incredible! Something impossible happened!");
             }
