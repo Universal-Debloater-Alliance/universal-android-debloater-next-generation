@@ -270,33 +270,116 @@ pub fn get_android_sdk(device_serial: &str) -> u8 {
         })
 }
 
-/// Capture the current state of a package across all non-protected users.
+/// Capture the verified state of a package across all non-protected users.
 /// This is used to detect cross-user behavior by comparing before and after states.
 ///
-/// Only includes users where the package exists (Some state). Users where the package
-/// doesn't exist (None) are not tracked.
+/// `Some(state)` means the package was found in that state; `None` means ADB
+/// succeeded and confirmed the package does not exist for that user. Users
+/// whose ADB query failed are omitted so failures never trigger false warnings.
 #[must_use]
 pub fn capture_cross_user_states(
     package_name: &str,
     device_serial: &str,
     target_user_id: u16,
     phone: &Phone,
-) -> Vec<(u16, PackageState)> {
+) -> Vec<(u16, Option<PackageState>)> {
     phone
         .user_list
         .iter()
         .filter(|u| !u.protected && u.id != target_user_id)
         .filter_map(|u| {
-            verify_package_state(package_name, device_serial, Some(u.id)).map(|state| (u.id, state))
+            try_get_package_state(device_serial, package_name, Some(u.id))
+                .ok()
+                .map(|state| (u.id, state))
         })
         .collect()
 }
 
+fn is_confirmed_absent_or_uninstalled(
+    states: &[(u16, Option<PackageState>)],
+    user_id: u16,
+) -> bool {
+    states.iter().any(|(uid, state)| {
+        *uid == user_id && matches!(state, None | Some(PackageState::Uninstalled))
+    })
+}
+
+fn is_installed_state(state: Option<PackageState>) -> bool {
+    matches!(state, Some(PackageState::Enabled | PackageState::Disabled))
+}
+
+fn detect_cross_user_behavior_from_states(
+    target_user_id: u16,
+    wanted_state: PackageState,
+    actual_state: PackageState,
+    before_states: &[(u16, Option<PackageState>)],
+    after_states: &[(u16, Option<PackageState>)],
+) -> Option<String> {
+    if actual_state != wanted_state || wanted_state == PackageState::All {
+        return None;
+    }
+
+    let restored_users: Vec<_> = after_states
+        .iter()
+        .filter_map(|(uid, after)| {
+            let state = (*after)?;
+            if state == PackageState::Uninstalled {
+                return None;
+            }
+            is_confirmed_absent_or_uninstalled(before_states, *uid).then_some((*uid, state))
+        })
+        .collect();
+
+    let mut warnings = Vec::new();
+    if wanted_state == PackageState::Uninstalled {
+        let uninstalled_users: Vec<_> = before_states
+            .iter()
+            .filter(|(uid, before)| {
+                is_installed_state(*before)
+                    && is_confirmed_absent_or_uninstalled(after_states, *uid)
+            })
+            .map(|(uid, _)| *uid)
+            .collect();
+        if !uninstalled_users.is_empty() {
+            let user_list = uninstalled_users
+                .iter()
+                .map(|uid| format!("user {uid}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            warnings.push(format!(
+                "Detected cross-user uninstall: package was also uninstalled from {user_list} after uninstalling from user {target_user_id}"
+            ));
+        }
+    }
+
+    if !restored_users.is_empty() {
+        let user_list = restored_users
+            .iter()
+            .map(|(uid, state)| format!("user {uid} ({state:?})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let action = match wanted_state {
+            PackageState::Uninstalled => "uninstalling",
+            PackageState::Enabled => "enabling",
+            PackageState::Disabled => "disabling",
+            PackageState::All => return None,
+        };
+        warnings.push(format!(
+            "Detected cross-user restoration: package exists on {user_list} after {action} from user {target_user_id}"
+        ));
+    }
+
+    (!warnings.is_empty()).then(|| warnings.join("\n"))
+}
+
 /// Detect cross-user behavior and return appropriate notification message.
-/// This handles unexpected cross-user behavior:
-/// - Case A: Uninstall → Restore (package appears on other users)
-/// - Case B: Uninstall → Uninstall (package disappears from other users that previously had it)
-/// - Case C: Restore → Restore (package appears on other users)
+/// This handles unexpected cross-user behavior per user:
+/// - Case A: Uninstall → Restore (package appears on a user that didn't have it)
+/// - Case B: Uninstall → Uninstall (package disappears from a user that previously had it)
+/// - Case C: Restore → Restore (package appears on a user that didn't have it)
+///
+/// Users whose before or after ADB query failed are omitted from the maps and
+/// never trigger a false warning.
 #[must_use]
 pub fn detect_cross_user_behavior(
     package_name: &str,
@@ -305,100 +388,21 @@ pub fn detect_cross_user_behavior(
     wanted_state: PackageState,
     actual_state: PackageState,
     phone: &Phone,
-    before_states: &[(u16, PackageState)],
+    before_states: &[(u16, Option<PackageState>)],
 ) -> Option<String> {
-    // Only check if operation was successful on target user
-    if actual_state != wanted_state {
-        return None;
-    }
-
-    // Only check if we have multiple users
-    if phone.user_list.len() < 2 {
+    if actual_state != wanted_state || phone.user_list.len() < 2 {
         return None;
     }
 
     let after_states =
-        check_cross_user_package_existence(package_name, device_serial, target_user_id, phone);
-
-    match wanted_state {
-        PackageState::Uninstalled => {
-            if after_states.is_empty() {
-                // Case B: Uninstall → Uninstall (check if all users lost package)
-                let affected_users: Vec<_> = before_states
-                    .iter()
-                    .filter(|(uid, before_state)| {
-                        // Only flag if the package was installed/enabled/disabled before
-                        *before_state != PackageState::Uninstalled
-                            // And is NOT in after_states (doesn't exist in usable state anymore)
-                            && !after_states.iter().any(|(after_uid, _)| after_uid == uid)
-                    })
-                    .map(|(uid, _)| uid)
-                    .collect();
-
-                if affected_users.is_empty() {
-                    None
-                } else {
-                    let user_list = affected_users
-                        .iter()
-                        .map(|uid| format!("user {uid}"))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-
-                    Some(format!(
-                        "Detected cross-user uninstall: package was also uninstalled from {user_list} after uninstalling from user {target_user_id}"
-                    ))
-                }
-            } else {
-                // Case A: Uninstall → Restore (package appears on other users)
-                let user_list = after_states
-                    .iter()
-                    .map(|(uid, state)| format!("user {uid} ({state:?})"))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-
-                Some(format!(
-                    "Detected cross-user restoration: package exists on {user_list} after uninstalling from user {target_user_id}"
-                ))
-            }
-        }
-        PackageState::Enabled | PackageState::Disabled => {
-            // Case C: Restore → Restore (package appears on other users)
-
-            // Check if a user didn't have the package before (not tracked or package didn't exist).
-            // Detects packages that appear on users where they didn't exist previously (OEM cross-user restoration).
-            let was_package_absent_before = |uid: &u16| {
-                before_states
-                    .iter()
-                    .find(|(before_uid, _)| before_uid == uid)
-                    .is_none_or(|(_, before_state)| *before_state == PackageState::Uninstalled)
-            };
-
-            let newly_appeared: Vec<_> = after_states
-                .iter()
-                .filter(|(uid, _after_state)| was_package_absent_before(uid))
-                .collect();
-
-            if newly_appeared.is_empty() {
-                None
-            } else {
-                let user_list = newly_appeared
-                    .iter()
-                    .map(|(uid, state)| format!("user {uid} ({state:?})"))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-
-                Some(format!(
-                    "Detected cross-user restoration: package exists on {user_list} after {} from user {target_user_id}",
-                    if wanted_state == PackageState::Enabled {
-                        "enabling"
-                    } else {
-                        "disabling"
-                    }
-                ))
-            }
-        }
-        PackageState::All => None,
-    }
+        capture_cross_user_states(package_name, device_serial, target_user_id, phone);
+    detect_cross_user_behavior_from_states(
+        target_user_id,
+        wanted_state,
+        actual_state,
+        before_states,
+        &after_states,
+    )
 }
 
 #[must_use]
@@ -497,6 +501,52 @@ pub fn initial_load() -> bool {
     }
 }
 
+/// Query the current state of a package on a device, distinguishing confirmed
+/// absence (`Ok(None)`) from failed ADB queries (`Err`).
+pub fn try_get_package_state(
+    device_serial: &str,
+    package_name: &str,
+    user_id: Option<u16>,
+) -> Result<Option<PackageState>, String> {
+    use crate::adb::{ACommand as AdbCommand, PmListPacksFlag};
+
+    let mut first_err: Option<String> = None;
+    for (flag, state) in [
+        (PmListPacksFlag::OnlyEnabled, PackageState::Enabled),
+        (PmListPacksFlag::OnlyDisabled, PackageState::Disabled),
+        (
+            PmListPacksFlag::IncludeUninstalled,
+            PackageState::Uninstalled,
+        ),
+    ] {
+        match AdbCommand::new()
+            .shell(device_serial)
+            .pm()
+            .list_packages_sys(Some(flag), user_id)
+        {
+            Ok(packages) => {
+                if packages.contains(&package_name.to_string()) {
+                    // IncludeUninstalled also lists enabled/disabled packages, so
+                    // treat a match as Uninstalled only if earlier queries succeeded.
+                    if state == PackageState::Uninstalled
+                        && let Some(err) = first_err
+                    {
+                        return Err(err);
+                    }
+                    return Ok(Some(state));
+                }
+            }
+            Err(err) => {
+                if first_err.is_none() {
+                    first_err = Some(err);
+                }
+            }
+        }
+    }
+
+    first_err.map_or(Ok(None), Err)
+}
+
 /// Get the current state of a package on a device
 #[must_use]
 pub fn get_package_state(
@@ -504,40 +554,9 @@ pub fn get_package_state(
     package_name: &str,
     user_id: Option<u16>,
 ) -> Option<PackageState> {
-    use crate::adb::{ACommand as AdbCommand, PmListPacksFlag};
-
-    // Check if package is enabled
-    if let Ok(enabled_packages) = AdbCommand::new()
-        .shell(device_serial)
-        .pm()
-        .list_packages_sys(Some(PmListPacksFlag::OnlyEnabled), user_id)
-        && enabled_packages.contains(&package_name.to_string())
-    {
-        return Some(PackageState::Enabled);
-    }
-
-    // Check if package is disabled
-    if let Ok(disabled_packages) = AdbCommand::new()
-        .shell(device_serial)
-        .pm()
-        .list_packages_sys(Some(PmListPacksFlag::OnlyDisabled), user_id)
-        && disabled_packages.contains(&package_name.to_string())
-    {
-        return Some(PackageState::Disabled);
-    }
-
-    // Check if package exists at all (including uninstalled)
-    if let Ok(all_packages) = AdbCommand::new()
-        .shell(device_serial)
-        .pm()
-        .list_packages_sys(Some(PmListPacksFlag::IncludeUninstalled), user_id)
-        && all_packages.contains(&package_name.to_string())
-    {
-        return Some(PackageState::Uninstalled);
-    }
-
-    // Package not found at all - it doesn't exist on this device/user
-    None
+    try_get_package_state(device_serial, package_name, user_id)
+        .ok()
+        .flatten()
 }
 
 /// Verify the current state of a package on a device.
@@ -658,5 +677,101 @@ pub fn attempt_fallback(
         _ => Err(format!(
             "No fallback available for wanted state {wanted_state:?} and actual state {actual_state:?}"
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uninstall_detects_cross_user_removal_even_when_another_user_keeps_package() {
+        let before = [
+            (10, Some(PackageState::Enabled)),
+            (11, Some(PackageState::Enabled)),
+        ];
+        let after = [
+            (10, Some(PackageState::Uninstalled)),
+            (11, Some(PackageState::Enabled)),
+        ];
+        let msg = detect_cross_user_behavior_from_states(
+            0,
+            PackageState::Uninstalled,
+            PackageState::Uninstalled,
+            &before,
+            &after,
+        )
+        .unwrap();
+        assert!(msg.contains("cross-user uninstall"), "{msg}");
+        assert!(msg.contains("user 10"), "{msg}");
+        assert!(!msg.contains("user 11"), "{msg}");
+        assert!(!msg.contains("restoration"), "{msg}");
+    }
+
+    #[test]
+    fn failed_queries_never_trigger_false_cross_user_warnings() {
+        // Missing before entry means the pre-action ADB query failed.
+        let restored_after = [(10, Some(PackageState::Enabled))];
+        assert_eq!(
+            detect_cross_user_behavior_from_states(
+                0,
+                PackageState::Enabled,
+                PackageState::Enabled,
+                &[],
+                &restored_after,
+            ),
+            None
+        );
+
+        // Missing after entry means the post-action ADB query failed.
+        let installed_before = [(10, Some(PackageState::Enabled))];
+        assert_eq!(
+            detect_cross_user_behavior_from_states(
+                0,
+                PackageState::Uninstalled,
+                PackageState::Uninstalled,
+                &installed_before,
+                &[],
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn confirmed_absent_before_still_reports_cross_user_restoration() {
+        let before = [(10, None), (11, Some(PackageState::Uninstalled))];
+        let after = [
+            (10, Some(PackageState::Enabled)),
+            (11, Some(PackageState::Disabled)),
+        ];
+        let msg = detect_cross_user_behavior_from_states(
+            0,
+            PackageState::Enabled,
+            PackageState::Enabled,
+            &before,
+            &after,
+        )
+        .unwrap();
+        assert!(msg.contains("cross-user restoration"), "{msg}");
+        assert!(msg.contains("user 10 (Enabled)"), "{msg}");
+        assert!(msg.contains("user 11 (Disabled)"), "{msg}");
+    }
+
+    #[test]
+    fn uninstall_reports_both_removal_and_restoration_when_both_occur() {
+        let before = [(10, Some(PackageState::Enabled)), (11, None)];
+        let after = [(10, None), (11, Some(PackageState::Enabled))];
+        let msg = detect_cross_user_behavior_from_states(
+            0,
+            PackageState::Uninstalled,
+            PackageState::Uninstalled,
+            &before,
+            &after,
+        )
+        .unwrap();
+        assert!(msg.contains("cross-user uninstall"), "{msg}");
+        assert!(msg.contains("user 10"), "{msg}");
+        assert!(msg.contains("cross-user restoration"), "{msg}");
+        assert!(msg.contains("user 11 (Enabled)"), "{msg}");
     }
 }

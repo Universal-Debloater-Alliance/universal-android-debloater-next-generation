@@ -29,7 +29,7 @@ pub struct PackageInfo {
     pub i_user: usize,
     pub index: usize,
     pub removal: String,
-    pub before_cross_user_states: Vec<(u16, PackageState)>,
+    pub before_cross_user_states: Vec<(u16, Option<PackageState>)>,
 }
 
 #[derive(Default, Debug, Clone)]
